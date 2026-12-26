@@ -382,4 +382,25 @@ async fn every_page_opens(app: TestApp) {
     app.expect(by_text("Nothing running in the background right now.")).to_exist().await;
 }
 
+#[mitsuami_test::test]
+async fn sections_fill_the_width_of_their_page(app: TestApp) {
+    let home = Home::new("sections");
+    home.open(&app);
+    set_up(&app).await;
+    app.resize(1400.0, 800.0).await;
+    for (page, sections) in [
+        ("Settings", ["Notifications", "Master Password", "Application Cache"]),
+        ("About", ["The project", "Source code", "Maintainer"]),
+    ] {
+        go(&app, page).await;
+        for section in sections {
+            wait_for(&app, by_role(Role::Group, section)).await;
+            let area = app.get(Query::Role(Role::ScrollArea, None)).frame();
+            let frame = app.get_by_role(Role::Group, section).frame();
+            let (left, right) = (frame.x() - area.x(), area.max_x() - frame.max_x());
+            assert!((left - right).abs() < 1.0, "{page}, {section}: {frame:?} in {area:?}");
+        }
+    }
+}
+
 mitsuami_test::main!();

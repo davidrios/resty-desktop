@@ -45,7 +45,7 @@ where
 /// A page that scrolls as a whole: settings, forms.
 pub fn form_page(title: impl IntoValue<String>, subtitle: impl IntoValue<String>, children: impl Children) -> impl View {
     ScrollView::new().grow(1.0).basis(0).min_height(0).child(
-        Column::new().padding(Spacing::Xl).gap(Spacing::Lg).max_width(760).child(heading(title, subtitle, ())).children(children),
+        Column::new().padding(Spacing::Xl).gap(Spacing::Lg).child(heading(title, subtitle, ())).children(children),
     )
 }
 
