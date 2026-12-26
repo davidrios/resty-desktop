@@ -6,6 +6,9 @@ CLAUDE.md keeps only a one-line summary per file. Cross-cutting concerns (locks,
 restic subprocess policy, encryption, migrations) live in docs/concurrency.md, docs/restic.md,
 and docs/data.md instead of here.
 
+Only `main.rs`, `lib.rs`, `gpu_compat.rs`, `ipc.rs` and `portal.rs` are in `src-tauri/src/`. Everything else is
+in `crates/resty-core/src/`, which the native app shares; see docs/native.md.
+
 
 
 ## src/

@@ -1,5 +1,5 @@
 // Backend detection for the repository add/edit forms — mirrors
-// src-tauri/src/commands/backends.rs's detect_kind. The repository path is always
+// crates/resty-core/src/commands/backends.rs's detect_kind. The repository path is always
 // freeform (typed directly or picked via folder browser); this module only powers a
 // one-line hint naming common credential env vars once a known prefix is recognized.
 // Actual credential validation is Rust-side (backends.rs's validate_credentials),

@@ -304,7 +304,7 @@ export const forgetByPlan = (
 export const listFiles = (repoId: string, snapshotId: string, path?: string): Promise<FileEntry[]> =>
   invoke("list_files", { repoId, snapshotId, path });
 
-// Mirrors src-tauri/src/commands/browse.rs's IndexStartOutcome. "started"/"already_running"
+// Mirrors crates/resty-core/src/commands/browse.rs's IndexStartOutcome. "started"/"already_running"
 // both mean a terminal `task` bus event is still coming; "already_indexed"/"not_listed" mean
 // none is, and the caller must resolve UI state itself.
 export type IndexStartOutcome = "started" | "already_indexed" | "already_running" | "not_listed";

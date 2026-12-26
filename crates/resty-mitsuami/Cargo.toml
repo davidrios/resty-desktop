@@ -1,0 +1,52 @@
+[package]
+name = "resty-mitsuami"
+version = "0.0.0"
+description = "Resty Desktop with native controls: the mitsuami frontend"
+repository = "https://www.github.com/nraboy/resty-desktop"
+license = "MIT"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# A workspace of its own: GTK 4's gtk-rs and the one WebKitGTK needs (src-tauri) both link glib,
+# and Cargo allows that once per workspace.
+[workspace]
+
+[[bin]]
+name = "resty-desktop-native"
+path = "src/main.rs"
+
+[features]
+default = ["gtk"]
+# The Linux toolkit: GTK 4, Qt Quick with Kirigami, or both, picked as the app starts.
+gtk = ["mitsuami/gtk"]
+kde = ["mitsuami/kde", "mitsuami-test/kde"]
+gtk-kde = ["mitsuami/gtk-kde", "mitsuami-test/gtk-kde"]
+
+[dependencies]
+resty-core = { path = "../resty-core" }
+mitsuami = { version = "=2.6.0", default-features = false }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+tokio = { version = "=1.53.1", features = ["sync"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+uuid = { version = "=1.26.1", features = ["v4"] }
+dirs = "=7.0.0"
+# The same version tauri-plugin-autostart uses, so both apps write the same login entry.
+auto-launch = "=0.5.0"
+
+[dev-dependencies]
+mitsuami-test = "=2.6.0"
+
+[[test]]
+name = "app"
+harness = false
+
+# Argon2 (the master password) takes seconds without optimization.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

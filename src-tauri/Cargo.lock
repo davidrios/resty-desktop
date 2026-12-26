@@ -3538,7 +3538,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "resty-desktop"
+name = "resty-core"
 version = "0.0.0"
 dependencies = [
  "aes-gcm",
@@ -3546,13 +3546,27 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "cron",
- "image",
  "keyring",
  "rand 0.8.6",
  "rusqlite",
  "rustls",
  "rustls-native-certs",
  "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+ "url",
+ "uuid",
+ "webpki-roots 0.26.11",
+ "zeroize",
+]
+
+[[package]]
+name = "resty-desktop"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "resty-core",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -3563,12 +3577,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "tokio",
- "ureq",
- "url",
- "uuid",
- "webpki-roots 0.26.11",
  "zbus",
- "zeroize",
 ]
 
 [[package]]

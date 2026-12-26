@@ -29,7 +29,7 @@ and user scripts can run the same way restic does.
 The real gotchas are about the environment:
 
 - **Minimal PATH.** Finder, autostart and `.desktop` launches load no shell profile, so there is
-  no `DOCKER_HOST` or nvm. Reuse `NoConsole::augment_path` (`src-tauri/src/commands/mod.rs`) and
+  no `DOCKER_HOST` or nvm. Reuse `NoConsole::augment_path` (`crates/resty-core/src/commands/mod.rs`) and
   tell users to use absolute paths.
 - **AppImage.** The AppRun environment variables leak into child processes. Strip them, in the
   same spirit as `gpu_compat::apply_appimage_fixups`.
@@ -116,6 +116,6 @@ Per-plan `before` and `after` hooks:
 
 - Unit tests for the variables, timeout and cancel kills, abort versus continue, `after` hooks
   running on failure, and imports arriving disabled.
-- A marker-file test in `src-tauri/src/restic_live.rs`.
+- A marker-file test in `crates/resty-core/src/restic_live.rs`.
 - A manual `docker stop` / `docker start` run with the app launched from Finder.
 - Spot checks on Windows and in a Linux AppImage.

@@ -2,6 +2,11 @@
 
 A cross-platform desktop client for the Restic CLI backup tool.
 
+There are **two frontends over one core**: the Tauri app (`src-tauri` + `src/`) and a native one
+(`crates/resty-mitsuami`), both on `crates/resty-core`. Read **docs/native.md** before touching any of
+them. Backend paths below and in `docs/` such as `commands/repo.rs` or `scheduler.rs` are in
+`crates/resty-core/src/`.
+
 Contribution rules for coding agents are in [AGENTS.md](AGENTS.md) — follow them too.
 
 This file is the always-loaded index. Deep rationale for each area lives in `docs/*.md` — read
@@ -35,7 +40,7 @@ its scope. See **Where the detail lives** and **Settled decisions** below.
 ## Project Structure
 
 Paths and one-line summaries only — full per-file behavior is in docs/frontend.md (`src/`) and
-docs/backend.md (`src-tauri/`).
+docs/backend.md (`src-tauri/`, `crates/resty-core/`).
 
 ```
 src/
@@ -94,12 +99,22 @@ src/
     LogsPage.tsx          # Backup history log; paginated; expandable error rows; Clear Logs (by age or all)
     SettingsPage.tsx      # Theme, tray, launch-at-login, auto-unlock, restic path, default retention, prune all, import/export, cache — see docs/frontend.md and docs/decisions.md
     AboutPage.tsx         # Version, license, source and maintainer links; reached from the sidebar's version label
-src-tauri/
+src-tauri/                # The Tauri shell around the core — see docs/native.md
   src/
     main.rs               # Calls restic_gui_lib::run()
     lib.rs                # Tauri builder; registers commands; manages app state; native menu bar; tray — see docs/concurrency.md
-    tasks.rs              # Unified `task` event bus (TaskEvent, OperationCtx) — see docs/concurrency.md
     gpu_compat.rs         # NVIDIA+Wayland env workaround (gated) + AppImage fixups/`is_appimage` — see docs/decisions.md
+    ipc.rs                # Every command the web view invokes, one line each into resty-core
+    portal.rs             # AppImage-only file-chooser portal probe (`file_portal_missing`); false everywhere else — see docs/decisions.md
+crates/
+  resty-core/src/         # The backend, shared by both apps; no Tauri — see docs/native.md
+    lib.rs                # Core: opens the database, manages state, starts background work
+    api.rs                # Every command as a method on Core (the Rust twin of invoke.ts)
+    host.rs               # Host (what an app provides), AppHandle/State
+    rt.rs                 # The one tokio runtime
+    startup.rs            # Data-folder lock, hidden login launch, autostart migration
+    types.rs              # The crate's public types and constants
+    tasks.rs              # Unified `task` event bus (TaskEvent, OperationCtx) — see docs/concurrency.md
     cache_warmer.rs       # Background sweep: snapshot refresh + auto-indexing + the ~5-minute orphan-cleanup tick — see docs/concurrency.md
     scheduler.rs          # The backup lane's runner: queued manual runs and due schedules, backup then retention — see docs/concurrency.md and docs/decisions.md
     backup_queue.rs       # One queue for manual and scheduled backups (pure `QueueState`, unit-tested) — see docs/concurrency.md
@@ -109,7 +124,6 @@ src-tauri/
       auth.rs               # Setup/unlock/lock master password; auto-unlock — see docs/data.md
       crypto.rs             # Argon2id key derivation, AES-GCM encrypt/decrypt
       keychain.rs           # Auto-unlock's OS credential-manager access — see docs/data.md
-      portal.rs             # AppImage-only file-chooser portal probe (`file_portal_missing`); false everywhere else — see docs/decisions.md
       notify.rs             # Global notification toggles (started/success-changed/success-unchanged/warnings/failures); classify_success is pure/unit-tested — see docs/restic.md
       backends.rs           # Backend credential registry (S3/B2/REST) — see docs/restic.md
       repo.rs               # Repo CRUD, stats, restic path/version, prune, FDA checks — see docs/restic.md and docs/concurrency.md
@@ -124,6 +138,7 @@ src-tauri/
       tls.rs                # Shared TLS config for webhooks and the probe: built-in roots + OS store; keep ureq's `native-certs` off — see docs/decisions.md
       webhook.rs            # Per-plan webhook delivery (generic/Discord/Slack/Teams presets + Custom {placeholder} templates); test_webhook; preview_webhook renders build_body for the edit page; pure build_body/build_message/interpolate unit-tested — see docs/backend.md
       cache.rs              # AppDb (SQLite state), MasterKey, operation handles — see docs/concurrency.md
+  resty-mitsuami/src/     # The native app (mitsuami): logic/, state/, ui/, pages/ — see docs/native.md
 ```
 
 ## Routes
@@ -149,6 +164,7 @@ src-tauri/
 
 | Task | Read |
 |---|---|
+| Either frontend's boundary with the core, adding a command, the native app | `docs/native.md` |
 | Locks, `RepoLocks`, cancellable ops, the `task` event bus | `docs/concurrency.md` |
 | Adding/changing a restic subprocess call, backend credentials, read-only repos | `docs/restic.md` |
 | Schema/migrations, encryption, caching, import/export | `docs/data.md` |
@@ -236,6 +252,10 @@ tolerated; any other failure aborts startup) — never a bare `let _ = conn.exec
 
 These were deliberately kept as-is after prior audits raised them. Read the linked entry before
 proposing a change — several are pinned by a named test or reference a confirmed regression.
+
+- The two apps never run at once: `Core::open` locks `app.lock` in the shared data folder and fails with
+  `ALREADY_RUNNING`. Two schedulers on one database would run every backup and its retention twice. The
+  two apps are separate Cargo workspaces because their gtk-rs versions both link glib — see docs/native.md
 
 - A restic backup that exits **3** (snapshot saved, some source data unreadable) is **completed
   with warnings**, not a failure (issue #36): `execute_backup` classifies the exit code through the
@@ -533,10 +553,10 @@ are silently dropped — see docs/data.md for the full list).
 
 ## Adding a New Feature
 
-1. Add `#[tauri::command]` in the appropriate `src-tauri/src/commands/*.rs` file. For restic calls: accept `State<'_, AppDb>` + `State<'_, MasterKey>`, call `master_key.get()?`, then `db.get_full_repo(&repo_id, &key)?`.
-2. Register in the `invoke_handler!` macro in `src-tauri/src/lib.rs`.
-3. Add a typed wrapper in `src/lib/invoke.ts`.
-4. Consume from a page.
+See docs/native.md "Adding a command": the function in `crates/resty-core/src/commands/`, a method in
+`api.rs`, then a wrapper per frontend (`ipc.rs` + `generate_handler!` + `src/lib/invoke.ts`; the native
+app calls the method). For restic calls: accept `State<'_, AppDb>` + `State<'_, MasterKey>`, call
+`master_key.get()?`, then `db.get_full_repo(&repo_id, &key)?`.
 
 ## Theming
 
@@ -610,9 +630,9 @@ git push origin v0.0.X
 ## Testing
 
 - Frontend tests use **Vitest**; test files live alongside source as `src/lib/*.test.ts`.
-- Rust unit tests use `#[cfg(test)]` modules in `lib.rs`, `tasks.rs`, `gpu_compat.rs`, `scheduler.rs`, `backup_queue.rs`, `cache_warmer.rs`, and `commands/{mod,auth,backends,backup_plan,browse,cache,crypto,keychain,notify,purge,repo,repo_locks,rest_probe,schedule,snapshot,tls,transfer,webhook}.rs`.
+- Rust unit tests use `#[cfg(test)]` modules in `src-tauri/src/{lib,gpu_compat}.rs` and, in `crates/resty-core/src/`, `startup.rs`, `tasks.rs`, `scheduler.rs`, `backup_queue.rs`, `cache_warmer.rs`, and `commands/{mod,auth,backends,backup_plan,browse,cache,crypto,keychain,notify,purge,repo,repo_locks,rest_probe,schedule,snapshot,tls,transfer,webhook}.rs`.
 - **Real-restic tests** run in CI (`tests/ci/run-restic-tests.sh`, a step of the `test` job in `test.yml` and
-  `release.yml`) on the minimum restic and the latest: `src-tauri/src/restic_live.rs` (retention, delete, backup, parsing, locks),
+  `release.yml`) on the minimum restic and the latest: `crates/resty-core/src/restic_live.rs` (retention, delete, backup, parsing, locks),
   `live_purge_round_trip` and `tests/purge/verify.sh`. They are `#[ignore]`d otherwise; locally,
   `npm run test:restic`, part of `test:all` (`RESTIC=` picks the binary for all but
   `live_purge`). Bump the latest version and its checksum in that script when restic releases. The versions run in
@@ -635,6 +655,7 @@ npm run lint:all     # both of the above
 npm run test:vite   # frontend tests only
 npm run test:rust   # Rust tests only (cargo test)
 npm run test:restic # tests against a real restic (needs one installed)
+npm run test:native # the native app's tests, headless (see docs/native.md)
 npm run test:layout # layout tests: real build in headless Chrome, mocked backend (~15s)
 npm run test:all    # all four (needs restic)
 ```
