@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tauri::{Manager, State};
-use tauri_plugin_autostart::ManagerExt;
+use crate::host::State;
 
 use super::backends;
 use super::cache::{AppDb, Credential, FullRepository, MasterKey, PruneHandle, Repository};
@@ -98,7 +97,7 @@ pub(crate) fn validate_init_password(password: &str) -> Result<(), String> {
 
 /// Validates a user-supplied restic binary path (already trimmed). Pure — no
 /// filesystem I/O beyond checking existence of an already-resolved absolute path, no
-/// DB write — so `set_restic_path` can be tested without a `tauri::State<AppDb>`.
+/// DB write — so `set_restic_path` can be tested without a `State<AppDb>`.
 pub(crate) fn validate_restic_path(trimmed: &str) -> Result<(), String> {
     if trimmed.is_empty() {
         return Err("Restic path must not be empty".to_string());
@@ -410,7 +409,7 @@ pub(crate) async fn run_restic_unfiltered_blocking(
     args: Vec<String>,
     restic_path: String,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::spawn_blocking(move || {
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let mut cmd = one_shot_command(&repo, arg_refs, &restic_path);
         cmd.env_remove("RESTIC_HOST");
@@ -576,7 +575,7 @@ pub(crate) async fn run_restic_blocking(
     args: Vec<String>,
     restic_path: String,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::spawn_blocking(move || {
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         run_restic_with_path(&repo, arg_refs, &restic_path)
     })
@@ -584,12 +583,10 @@ pub(crate) async fn run_restic_blocking(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub fn list_repos(db: State<'_, AppDb>) -> Result<Vec<Repository>, String> {
     db.list_repos()
 }
 
-#[tauri::command]
 pub async fn add_repo(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -619,9 +616,8 @@ pub async fn add_repo(
     )
 }
 
-#[tauri::command]
-pub async fn remove_repo(app: tauri::AppHandle, repo_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn remove_repo(app: crate::host::AppHandle, repo_id: String) -> Result<(), String> {
+    crate::rt::spawn_blocking(move || {
         let db = app.state::<AppDb>();
         db.remove_repo(&repo_id)
     })
@@ -629,7 +625,6 @@ pub async fn remove_repo(app: tauri::AppHandle, repo_id: String) -> Result<(), S
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn rename_repo(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -638,7 +633,6 @@ pub async fn rename_repo(
     db.rename_repo(&repo_id, &new_name)
 }
 
-#[tauri::command]
 pub async fn update_repo_path(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -647,7 +641,6 @@ pub async fn update_repo_path(
     db.update_repo_path(&repo_id, &new_path)
 }
 
-#[tauri::command]
 pub async fn update_repo_defer_prune(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -656,7 +649,6 @@ pub async fn update_repo_defer_prune(
     db.set_repo_defer_prune(&repo_id, defer_prune)
 }
 
-#[tauri::command]
 pub async fn update_repo_read_only(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -665,7 +657,6 @@ pub async fn update_repo_read_only(
     db.set_repo_read_only(&repo_id, read_only)
 }
 
-#[tauri::command]
 pub async fn update_repo_insecure_tls(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -674,7 +665,6 @@ pub async fn update_repo_insecure_tls(
     db.set_repo_insecure_tls(&repo_id, insecure_tls)
 }
 
-#[tauri::command]
 pub async fn update_repo_append_only(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -683,7 +673,6 @@ pub async fn update_repo_append_only(
     db.set_repo_append_only(&repo_id, append_only)
 }
 
-#[tauri::command]
 pub async fn get_repo_password(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -697,7 +686,6 @@ pub async fn get_repo_password(
 /// Returns each stored credential's key and value — see `AppDb::get_repo_credentials`'s
 /// doc comment for why this matches `get_repo_password`'s threat model rather than the
 /// earlier keys-only design.
-#[tauri::command]
 pub async fn get_repo_credentials(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -712,7 +700,6 @@ pub async fn get_repo_credentials(
 /// "leave blank to keep current" behavior); `Some(vec![])` for credentials clears
 /// them back to ambient mode. Validated against the path's derived backend kind
 /// before writing.
-#[tauri::command]
 pub async fn update_repo_secrets(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -737,7 +724,6 @@ pub async fn update_repo_secrets(
 }
 
 /// Initialise a new restic repository, then persist it.
-#[tauri::command]
 pub async fn init_repo(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -786,9 +772,8 @@ pub async fn init_repo(
 }
 
 /// Test an unsaved repo connection (used by the "Test Connection" button in the add modal).
-#[tauri::command]
 pub async fn test_repo_connection(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     path: String,
     password: String,
@@ -809,7 +794,7 @@ pub async fn test_repo_connection(
     // many minutes. Other backends (S3/B2/sftp/…) can be legitimately slow to open and have
     // no hint logic to explain a timeout, so they keep the plain call, as do local paths.
     let timeout = (kind == backends::BackendKind::Rest).then_some(CONNECTION_TEST_TIMEOUT);
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = crate::rt::spawn_blocking(move || {
         match timeout {
             // `cat config`, not `snapshots`: same first request (`Stat <config/>`, so the
             // retry detection is identical) and it still needs the repo password, but it reads
@@ -843,7 +828,6 @@ pub async fn test_repo_connection(
 /// placeholder) applies — same as any other failed fetch; the user must click Refresh (row or
 /// All) to actually populate it, exactly like a brand-new repo always required. No restic call,
 /// no `RepoLocks`/`MasterKey` needed, so this is a plain sync command (matches `list_repos`).
-#[tauri::command]
 pub fn get_repo_stats(db: State<'_, AppDb>, repo_id: String) -> Result<ResticStats, String> {
     match db.get_stats(&repo_id) {
         Ok(Some(stats)) => Ok(stats),
@@ -857,9 +841,8 @@ pub fn get_repo_stats(db: State<'_, AppDb>, repo_id: String) -> Result<ResticSta
 /// aside from the very first fetch. A failed refresh leaves the last-good
 /// cached value (and its `cached_at`) untouched, since `set_stats` only
 /// overwrites on a successful fetch below.
-#[tauri::command]
 pub async fn refresh_repo_stats(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -878,7 +861,7 @@ pub async fn refresh_repo_stats(
 /// two steps before `task_ctx` used to exist, emit nothing at all), silently leaving that
 /// marker unset even though the refresh genuinely failed.
 async fn fetch_and_cache_stats(
-    app: &tauri::AppHandle,
+    app: &crate::host::AppHandle,
     db: &AppDb,
     master_key: &MasterKey,
     repo_locks: &RepoLocks,
@@ -957,9 +940,8 @@ pub struct CheckResult {
     pub duration_seconds: f64,
 }
 
-#[tauri::command]
 pub async fn check_repo(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -974,7 +956,7 @@ pub async fn check_repo(
     // spawn_blocking below for the whole child-process lifetime.
     let _rg = repo_locks.read(&repo.path);
 
-    let spawn_result = tauri::async_runtime::spawn_blocking(move || {
+    let spawn_result = crate::rt::spawn_blocking(move || {
         let started = std::time::Instant::now();
         let mut cmd = std::process::Command::new(&restic_path);
         cmd.args(["check", "--json"]).env("RESTIC_REPOSITORY", &repo.path);
@@ -1033,38 +1015,30 @@ pub async fn check_repo(
     })
 }
 
-#[tauri::command]
 pub fn get_restic_path(db: State<'_, AppDb>) -> Result<String, String> {
     db.get_setting("restic_path", "restic")
 }
 
-#[tauri::command]
 pub fn set_restic_path(db: State<'_, AppDb>, path: String) -> Result<(), String> {
     let trimmed = path.trim();
     validate_restic_path(trimmed)?;
     db.set_setting("restic_path", trimmed)
 }
 
-#[tauri::command]
 pub fn get_compression(db: State<'_, AppDb>) -> Result<String, String> {
     db.get_setting("compression", "auto")
 }
 
-#[tauri::command]
 pub fn set_compression(db: State<'_, AppDb>, value: String) -> Result<(), String> {
     db.set_setting("compression", &value)
 }
 
-#[tauri::command]
-pub fn get_restore_path(app: tauri::AppHandle, db: State<'_, AppDb>) -> Result<String, String> {
+pub fn get_restore_path(app: crate::host::AppHandle, db: State<'_, AppDb>) -> Result<String, String> {
     let stored = db.get_setting("restore_path", "")?;
     if !stored.is_empty() {
         return Ok(stored);
     }
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|e| format!("Could not determine home directory: {e}"))?;
+    let home = app.dirs().home.as_ref().ok_or("Could not determine home directory")?;
     let default_path = home.join("restores").to_string_lossy().into_owned();
     db.set_setting("restore_path", &default_path)?;
     Ok(default_path)
@@ -1086,22 +1060,15 @@ fn app_data_exclude_paths(dirs: impl IntoIterator<Item = Option<std::path::PathB
     out
 }
 
-#[tauri::command]
-pub fn get_app_data_excludes(app: tauri::AppHandle) -> Vec<String> {
-    let path = app.path();
-    app_data_exclude_paths([
-        path.app_data_dir().ok(),
-        path.app_local_data_dir().ok(),
-        path.app_cache_dir().ok(),
-    ])
+pub fn get_app_data_excludes(app: crate::host::AppHandle) -> Vec<String> {
+    let dirs = app.dirs().clone();
+    app_data_exclude_paths([dirs.data, dirs.local_data, dirs.cache])
 }
 
-#[tauri::command]
 pub fn set_restore_path(db: State<'_, AppDb>, path: String) -> Result<(), String> {
     db.set_setting("restore_path", path.trim())
 }
 
-#[tauri::command]
 pub fn get_restic_version(db: State<'_, AppDb>) -> Result<String, String> {
     let restic_path = super::get_restic_path(&db);
     let output = std::process::Command::new(&restic_path)
@@ -1358,9 +1325,8 @@ async fn run_prune_retrying_on_lock(
 
 const PRUNE_ARGS: &[&str] = &["prune"];
 
-#[tauri::command]
 pub async fn prune_all_repos(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     prune_handle: State<'_, PruneHandle>,
@@ -1488,9 +1454,8 @@ pub async fn prune_all_repos(
     result
 }
 
-#[tauri::command]
 pub async fn prune_repo(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     prune_handle: State<'_, PruneHandle>,
@@ -1576,17 +1541,14 @@ pub async fn prune_repo(
     result
 }
 
-#[tauri::command]
 pub fn get_tray_enabled(db: State<'_, AppDb>) -> Result<bool, String> {
     Ok(db.get_setting("tray_enabled", "false")? == "true")
 }
 
-#[tauri::command]
 pub fn set_tray_enabled(db: State<'_, AppDb>, value: bool) -> Result<(), String> {
     db.set_setting("tray_enabled", if value { "true" } else { "false" })
 }
 
-#[tauri::command]
 pub fn get_tray_warning() -> &'static str {
     #[cfg(target_os = "linux")]
     return "System tray support on Linux depends on your desktop environment. It works on KDE and XFCE, but GNOME requires the AppIndicator extension. If the tray icon does not appear after enabling, the app will continue running as a background process — relaunch it to restore the window.";
@@ -1595,20 +1557,18 @@ pub fn get_tray_warning() -> &'static str {
 }
 
 /// Launch-at-login state, deliberately *not* backed by an `app_settings` row like every
-/// other toggle in this file. `tauri-plugin-autostart` reads the real OS entry (macOS
+/// other toggle in this file. The host (`tauri-plugin-autostart` in the Tauri app) reads the real OS entry (macOS
 /// LaunchAgent plist / Windows HKCU Run value / Linux XDG .desktop), so this can never
 /// drift from what the OS will actually do — including when the user removes the entry
 /// outside the app. A mirrored DB row would need reconciliation on every read.
-#[tauri::command]
-pub fn get_launch_at_login(app: tauri::AppHandle) -> Result<bool, String> {
-    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+pub fn get_launch_at_login(app: crate::host::AppHandle) -> Result<bool, String> {
+    app.host().launch_at_login_enabled()
 }
 
-#[tauri::command]
-pub fn set_launch_at_login(app: tauri::AppHandle, value: bool) -> Result<(), String> {
-    let manager = app.autolaunch();
+pub fn set_launch_at_login(app: crate::host::AppHandle, value: bool) -> Result<(), String> {
+    let host = app.host();
     if value {
-        return manager.enable().map_err(|e| e.to_string());
+        return host.enable_launch_at_login();
     }
     // auto-launch 0.5.0 guards its disable path with `file.exists()` on macOS and Linux
     // but NOT on Windows, where it calls RegDeleteValueW unconditionally and errors with
@@ -1620,14 +1580,13 @@ pub fn set_launch_at_login(app: tauri::AppHandle, value: bool) -> Result<(), Str
     // (Edge case: a Run value the user switched off via Task Manager makes is_enabled() report
     // false while the value still exists, so the guard skips deleting it — leaving a
     // stale-but-inert registry value, which is harmless since it can't launch the app.)
-    if manager.is_enabled().unwrap_or(false) {
-        manager.disable().map_err(|e| e.to_string())
+    if host.launch_at_login_enabled().unwrap_or(false) {
+        host.disable_launch_at_login()
     } else {
         Ok(())
     }
 }
 
-#[tauri::command]
 pub fn get_launch_at_login_warning() -> &'static str {
     #[cfg(target_os = "linux")]
     return "Starting at login relies on your desktop environment honoring XDG autostart. \
@@ -1638,28 +1597,23 @@ pub fn get_launch_at_login_warning() -> &'static str {
     return "";
 }
 
-#[tauri::command]
 pub fn get_remote_auto_refresh(db: State<'_, AppDb>) -> Result<bool, String> {
     Ok(db.get_setting("remote_auto_refresh", "false")? == "true")
 }
 
-#[tauri::command]
 pub fn set_remote_auto_refresh(db: State<'_, AppDb>, value: bool) -> Result<(), String> {
     db.set_setting("remote_auto_refresh", if value { "true" } else { "false" })
 }
 
-#[tauri::command]
 pub fn get_auto_indexing(db: State<'_, AppDb>) -> Result<bool, String> {
     Ok(db.get_setting("auto_indexing", "false")? == "true")
 }
 
-#[tauri::command]
 pub fn set_auto_indexing(db: State<'_, AppDb>, value: bool) -> Result<(), String> {
     db.set_setting("auto_indexing", if value { "true" } else { "false" })
 }
 
-#[tauri::command]
-pub async fn cancel_prune(app: tauri::AppHandle, prune_handle: State<'_, PruneHandle>) -> Result<(), String> {
+pub async fn cancel_prune(app: crate::host::AppHandle, prune_handle: State<'_, PruneHandle>) -> Result<(), String> {
     emit_cancelling(&app, &prune_handle.current_task);
     prune_handle.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Ok(mut guard) = prune_handle.child.lock() {
@@ -1676,7 +1630,6 @@ pub struct FullDiskAccessStatus {
     pub granted: bool,
 }
 
-#[tauri::command]
 pub fn check_full_disk_access() -> Result<FullDiskAccessStatus, String> {
     #[cfg(target_os = "macos")]
     {
@@ -1710,7 +1663,6 @@ pub fn check_full_disk_access() -> Result<FullDiskAccessStatus, String> {
     Ok(FullDiskAccessStatus { supported: false, granted: false })
 }
 
-#[tauri::command]
 pub fn open_full_disk_access_settings() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {

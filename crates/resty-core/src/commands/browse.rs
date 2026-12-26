@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager, State};
+use crate::host::State;
 
 use super::cache::{AppDb, MasterKey, RestoreHandle};
 use super::repo::{run_restic_blocking, run_restic_with_path};
@@ -74,9 +74,8 @@ fn validate_ls_path(path: Option<&str>) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
 pub async fn list_files(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -132,10 +131,9 @@ pub async fn list_files(
     Ok(entries)
 }
 
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn restore_path(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -265,10 +263,9 @@ pub struct RestoreProgress {
     pub seconds_elapsed: u64,
 }
 
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn restore_snapshot(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     restore_handle: State<'_, RestoreHandle>,
@@ -337,7 +334,7 @@ pub async fn restore_snapshot(
     // spawn_blocking below for the whole child-process lifetime.
     let _rg = repo_locks.read(&repo_path);
 
-    let result: Result<(), String> = tauri::async_runtime::spawn_blocking(move || {
+    let result: Result<(), String> = crate::rt::spawn_blocking(move || {
         use std::io::{BufRead, BufReader, Read};
         use std::process::Stdio;
 
@@ -454,8 +451,7 @@ pub async fn restore_snapshot(
     result
 }
 
-#[tauri::command]
-pub async fn cancel_restore(app: tauri::AppHandle, restore_handle: State<'_, RestoreHandle>) -> Result<(), String> {
+pub async fn cancel_restore(app: crate::host::AppHandle, restore_handle: State<'_, RestoreHandle>) -> Result<(), String> {
     emit_cancelling(&app, &restore_handle.current_task);
     restore_handle.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
     // Best-effort, matching cancel_backup: by this point `cancelled` is already set and
@@ -530,9 +526,9 @@ pub(crate) fn run_full_index(
 /// after it). Returns the run's `Result` so the warmer can map it to
 /// `SweepResult::Indexed`/`NothingLeft`; manual sites discard it.
 pub(crate) async fn run_index_and_report(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     gate: std::sync::Arc<tokio::sync::Mutex<()>>,
-    task_ctx: OperationCtx<tauri::AppHandle>,
+    task_ctx: OperationCtx<crate::host::AppHandle>,
     repo: super::cache::FullRepository,
     repo_id: String,
     snapshot_id: String,
@@ -548,7 +544,7 @@ pub(crate) async fn run_index_and_report(
     let snap_id = snapshot_id.clone();
 
     let _permit = gate.lock().await;
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = crate::rt::spawn_blocking(move || {
         let db_inner = app2.state::<AppDb>();
         let repo_locks_inner = app2.state::<RepoLocks>();
         run_full_index(&db_inner, &repo_locks_inner, &repo_id2, &tmp_repo, &snap_id, &restic_path)
@@ -677,9 +673,8 @@ pub enum IndexStartOutcome {
 /// (via `IndexHandle::manual_active`) for the duration and takes the shared
 /// `IndexHandle::gate` around the actual indexing work so it never overlaps
 /// with an in-flight auto-indexed snapshot.
-#[tauri::command]
 pub async fn index_snapshot(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     index_handle: State<'_, super::cache::IndexHandle>,
@@ -714,7 +709,7 @@ pub async fn index_snapshot(
         return Ok(IndexStartOutcome::NotListed);
     }
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let _guard = ManualIndexGuard::new(manual_active);
 
         let task_ctx = OperationCtx::new(
@@ -790,9 +785,8 @@ pub async fn index_snapshot(
 /// busy flags) — the sentinel just lets a caller distinguish "nothing happened
 /// because one was already running" from a genuine failure, the way
 /// `CANCELLED_BACKUP_ERROR` (snapshot.rs) distinguishes a cancel from a real error.
-#[tauri::command]
 pub async fn index_snapshots_batch(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     index_handle: State<'_, super::cache::IndexHandle>,
@@ -824,7 +818,7 @@ pub async fn index_snapshots_batch(
 
     let batch_total = snapshot_ids.len() as u64;
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         // First, so a batch that ends up merely queued on `batch_turn` below still
         // keeps the auto-indexer paused for the whole time it's waiting — see
         // ManualIndexGuard's doc comment on why this is refcounted.
@@ -984,9 +978,8 @@ pub async fn index_snapshots_batch(
 /// already finished (or `operation_id` doesn't match any running batch) — mirrors
 /// the old "has no effect if no batch is running" behavior, now scoped per-batch
 /// instead of app-wide.
-#[tauri::command]
 pub fn cancel_index_batch(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     index_handle: State<'_, super::cache::IndexHandle>,
     operation_id: String,
 ) -> Result<(), String> {
@@ -1026,7 +1019,7 @@ pub struct ActiveIndexBatchStatus {
 }
 
 /// Testable core of `get_active_index_batch` below, split out so it can be exercised with a
-/// plain `Mutex<HashMap<...>>` in unit tests without constructing a `tauri::State`
+/// plain `Mutex<HashMap<...>>` in unit tests without constructing a `State`
 /// (matching the pattern used elsewhere in this codebase — see e.g. `repo.rs`'s
 /// `set_restic_path` doc comment).
 fn find_active_batch_for_repo(
@@ -1053,7 +1046,6 @@ fn find_active_batch_for_repo(
 /// before it mounted (e.g. the user navigated away and back) — restore the correct
 /// queued/running UI state instead of only ever learning about it from events observed
 /// since mount. Sync, no restic/DB work — same category as `get_snapshot_index_status`.
-#[tauri::command]
 pub fn get_active_index_batch(
     index_handle: State<'_, super::cache::IndexHandle>,
     repo_id: String,
@@ -1066,9 +1058,8 @@ pub fn get_active_index_batch(
 /// async worker thread would hold the shared `AppDb` mutex there, starving unrelated
 /// commands (snapshot list refreshes, status polling, the cache warmer tick) that also
 /// need that mutex and would otherwise queue behind it.
-#[tauri::command]
 pub async fn search_snapshot_files(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     repo_id: String,
     snapshot_id: String,
@@ -1091,7 +1082,7 @@ pub async fn search_snapshot_files(
             )
         }
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::spawn_blocking(move || {
         let db = app.state::<AppDb>();
         db.search_browse_files(&snapshot_id, &trimmed, 200)
     })
@@ -1103,9 +1094,8 @@ pub async fn search_snapshot_files(
 /// is returned once, attributed to the newest snapshot containing it (the
 /// dedup + "pick newest" logic lives in the SQL, see `AppDb::search_repo_files`).
 /// See `search_snapshot_files` above for why this runs via `spawn_blocking`.
-#[tauri::command]
 pub async fn search_repo_files(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     repo_id: String,
     query: String,
 ) -> Result<Vec<RepoFileHit>, String> {
@@ -1113,7 +1103,7 @@ pub async fn search_repo_files(
     if trimmed.is_empty() {
         return Ok(vec![]);
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::spawn_blocking(move || {
         let db = app.state::<AppDb>();
         db.search_repo_files(&repo_id, &trimmed, 200)
     })
@@ -1123,7 +1113,6 @@ pub async fn search_repo_files(
 
 /// Returns a map of snapshot_id → index status for all snapshots in a repo.
 /// The frontend uses this to grey out "Index Snapshot" for already-indexed rows.
-#[tauri::command]
 pub fn get_snapshot_index_status(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -1133,7 +1122,6 @@ pub fn get_snapshot_index_status(
 
 /// Removes the browse cache (files + status) for a single snapshot.
 /// The frontend uses this to let the user clear an index without wiping all caches.
-#[tauri::command]
 pub fn clear_snapshot_index(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -1154,9 +1142,8 @@ pub struct IndexProgress {
     pub total: u64,
 }
 
-#[tauri::command]
-pub async fn get_index_progress(app: tauri::AppHandle) -> Result<IndexProgress, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn get_index_progress(app: crate::host::AppHandle) -> Result<IndexProgress, String> {
+    crate::rt::spawn_blocking(move || {
         let db = app.state::<AppDb>();
         let remote_auto_refresh = db
             .get_setting("remote_auto_refresh", "false")

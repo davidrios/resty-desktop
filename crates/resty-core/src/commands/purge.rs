@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use super::cache::{AppDb, BackupPlan, FullRepository, MasterKey, PurgeHandle};
 use super::repo::{
@@ -388,7 +388,7 @@ async fn ensure_reachable(repo: &FullRepository, restic_path: &str) -> Result<()
         return Ok(());
     }
     let (repo, restic_path) = (repo.clone(), restic_path.to_string());
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::spawn_blocking(move || {
         super::repo::check_reachable(&repo, &restic_path, super::repo::REACHABILITY_TIMEOUT, "the purge")
     })
     .await
@@ -445,7 +445,6 @@ pub struct PurgeSummary {
 
 /// What the dialog shows before anything runs. The plan comes from the database, never from the
 /// frontend, so unsaved editor changes can't be applied.
-#[tauri::command]
 pub async fn get_purge_summary(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -517,7 +516,7 @@ async fn rewrite_chunks(
     ids: &[String],
     dry_run: bool,
     log: &Arc<Mutex<RewriteLog>>,
-    progress: &crate::tasks::TaskProgressEmitter<tauri::AppHandle>,
+    progress: &crate::tasks::TaskProgressEmitter<crate::host::AppHandle>,
 ) -> Result<(), String> {
     let total = ids.len() as u64;
     let emit = |done: u64| TaskProgress { items_done: Some(done), items_total: Some(total), ..Default::default() };
@@ -559,7 +558,7 @@ async fn rewrite_chunks(
     Ok(())
 }
 
-fn finish<T>(ctx: OperationCtx<tauri::AppHandle>, handle: &PurgeHandle, result: &Result<T, String>) {
+fn finish<T>(ctx: OperationCtx<crate::host::AppHandle>, handle: &PurgeHandle, result: &Result<T, String>) {
     match result {
         Ok(_) => ctx.finished(),
         Err(_) if handle.cancelled.load(Ordering::SeqCst) => ctx.cancelled(),
@@ -569,9 +568,8 @@ fn finish<T>(ctx: OperationCtx<tauri::AppHandle>, handle: &PurgeHandle, result: 
 
 /// The dry run: what `run_purge` would remove, from restic's own matching. Takes no restic lock,
 /// so backups carry on meanwhile.
-#[tauri::command]
 pub async fn check_purge(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -643,10 +641,9 @@ pub struct PurgeOutcome {
 }
 
 /// The real run. `checked` is what the dry run reviewed, or `None` when it was skipped.
-#[tauri::command]
 #[allow(clippy::too_many_arguments)] // matches the other many-param commands
 pub async fn run_purge(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -767,7 +764,7 @@ pub async fn run_purge(
     if changed > 0 {
         // Old snapshots' file names leave the local search index now rather than at the next tick.
         let cleanup_app = app.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             let _ = super::cache::run_cleanup(cleanup_app, TaskOrigin::Background).await;
         });
     }
@@ -776,8 +773,7 @@ pub async fn run_purge(
     result
 }
 
-#[tauri::command]
-pub async fn cancel_purge(app: tauri::AppHandle, handle: State<'_, PurgeHandle>) -> Result<(), String> {
+pub async fn cancel_purge(app: crate::host::AppHandle, handle: State<'_, PurgeHandle>) -> Result<(), String> {
     emit_cancelling(&app, &handle.current_task);
     handle.cancelled.store(true, Ordering::SeqCst);
     if let Ok(mut guard) = handle.child.lock() {

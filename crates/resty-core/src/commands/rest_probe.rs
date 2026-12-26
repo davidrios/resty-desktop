@@ -244,13 +244,12 @@ pub(crate) fn probe(
 
 /// Checks a `rest:` repository for `--append-only`. Call it after a successful connection
 /// test (see the module docs); it never changes any state itself.
-#[tauri::command]
 pub async fn detect_append_only(
     path: String,
     insecure_tls: bool,
     credentials: Vec<(String, String)>,
 ) -> Result<AppendOnlyProbe, String> {
-    tauri::async_runtime::spawn_blocking(move || probe(&path, insecure_tls, &credentials))
+    crate::rt::spawn_blocking(move || probe(&path, insecure_tls, &credentials))
         .await
         .map_err(|e| e.to_string())
 }

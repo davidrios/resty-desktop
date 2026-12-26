@@ -14,7 +14,7 @@ already locked by PID …" — reproduced by starting a manual backup, clicking 
 Repositories (`refresh_repo_stats`) while it runs, and watching the backup's post-run retention
 collide with that still-in-flight `stats` call.
 
-`RepoLocks` (`src-tauri/src/commands/repo_locks.rs`, managed state) is an in-memory
+`RepoLocks` (`crates/resty-core/src/commands/repo_locks.rs`, managed state) is an in-memory
 `HashMap<repo_path, {readers, exclusive}>` — keyed by **repository path** (restic's true lock
 identity, so two `repo_id`s pointing at the same path correctly serialize), not `repo_id`. Two
 RAII guards, both releasing on `Drop`:
@@ -122,7 +122,7 @@ unit-tested `QueueState`); `scheduler.rs` is the single runner. A run holds the 
 
 ## Operation Event Bus
 
-`src-tauri/src/tasks.rs` defines a second, **uniform** event layer on top of the ad-hoc
+`crates/resty-core/src/tasks.rs` defines a second, **uniform** event layer on top of the ad-hoc
 per-operation events described above (`restore:progress` and the like). Those events grew one at a time, so their payloads are
 inconsistent — some carry no id at all, some only a display name, and roughly half the restic
 operations (`copy`, `mirror`, single-repo `prune`, `forget`/retention, `check`, `diff`,

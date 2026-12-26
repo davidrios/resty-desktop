@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager, State};
+use crate::host::State;
 
 use crate::backup_queue::{
     pending_ctx, BackupQueue, Cancelled, QueueSnapshot, RunControl, RunInfo, RunResult,
@@ -48,7 +48,7 @@ impl Drop for MirrorDeregisterGuard {
 }
 
 /// Testable core of `mirror_repo`'s `(src, dest)` duplicate-request guard, split out as a pure
-/// predicate so it can be exercised in a unit test without constructing a `tauri::State` —
+/// predicate so it can be exercised in a unit test without constructing a `State` —
 /// mirrors browse.rs's `batch_matches_repo` pattern. `mirror_repo` itself checks this under the
 /// same lock acquisition it registers the new entry under (see its body), so the check and the
 /// registration are atomic; this function only expresses the per-entry comparison.
@@ -74,7 +74,6 @@ pub struct Snapshot {
     pub size: Option<u64>,
 }
 
-#[tauri::command]
 pub async fn list_snapshots(
     db: State<'_, AppDb>,
     repo_id: String,
@@ -82,7 +81,6 @@ pub async fn list_snapshots(
     db.get_snapshots_vec(&repo_id)
 }
 
-#[tauri::command]
 pub async fn refresh_snapshots(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -141,9 +139,8 @@ async fn run_restic_blocking_retrying_on_lock(
     result.map_err(|e| if is_lock_error(&e) { explain_lock_failure(&e) } else { e })
 }
 
-#[tauri::command]
 pub async fn delete_snapshot(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -213,10 +210,9 @@ pub(crate) fn build_forget_args(snapshot_ids: &[String], prune: bool) -> Vec<Str
     args
 }
 
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn tag_snapshot(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -345,9 +341,8 @@ fn parse_diff_output(stdout: &str) -> DiffResult {
     DiffResult { entries, total_added, total_removed, total_modified, truncated }
 }
 
-#[tauri::command]
 pub async fn diff_snapshots(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -385,9 +380,8 @@ pub async fn diff_snapshots(
     Ok(parse_diff_output(&stdout))
 }
 
-#[tauri::command]
 pub async fn get_snapshot_stats(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_locks: State<'_, RepoLocks>,
@@ -901,7 +895,7 @@ pub(crate) fn summary_snapshot_id(summary_line: Option<&str>) -> Option<String> 
 
 /// Records a run that was cancelled while still waiting in the backup queue (app locked or
 /// quit), so it shows in Logs instead of just never happening.
-pub(crate) fn log_cancelled_before_start(app: &tauri::AppHandle, db: &AppDb, repo_id: &str, plan_id: &str) {
+pub(crate) fn log_cancelled_before_start(app: &crate::host::AppHandle, db: &AppDb, repo_id: &str, plan_id: &str) {
     let _ = db.log_backup(
         &new_operation_id(), repo_id, Some(plan_id), None, unix_now(), 0.0, 0, 0, 0,
         Some(CANCELLED_BACKUP_ERROR), None,
@@ -919,9 +913,9 @@ fn unix_now() -> i64 {
 /// A backup refused before restic ever ran: reported through the same task-bus, history,
 /// notification and webhook path as a restic-level failure, so it is never silent.
 fn fail_before_start(
-    app: &tauri::AppHandle,
+    app: &crate::host::AppHandle,
     db: &AppDb,
-    task_ctx: OperationCtx<tauri::AppHandle>,
+    task_ctx: OperationCtx<crate::host::AppHandle>,
     repo_id: &str,
     plan_id: Option<&str>,
     error: String,
@@ -955,7 +949,7 @@ fn fail_before_start(
 /// backups to one at a time; `control` and `task_ctx` belong to this run alone.
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_backup(
-    app: &tauri::AppHandle,
+    app: &crate::host::AppHandle,
     db: &AppDb,
     master_key: &MasterKey,
     control: &RunControl,
@@ -965,7 +959,7 @@ pub async fn execute_backup(
     paths: Vec<String>,
     tags: Vec<String>,
     opts: BackupOptions,
-    task_ctx: OperationCtx<tauri::AppHandle>,
+    task_ctx: OperationCtx<crate::host::AppHandle>,
 ) -> Result<BackupOutcome, String> {
     let repo = match master_key.get().and_then(|key| db.get_full_repo(repo_id, &key)) {
         Ok(repo) => repo,
@@ -1044,7 +1038,7 @@ pub async fn execute_backup(
     let child_arc = std::sync::Arc::clone(&control.child);
     let cancelled_arc = std::sync::Arc::clone(&control.cancelled);
 
-    let result: Result<BackupOutcome, String> = tauri::async_runtime::spawn_blocking(move || {
+    let result: Result<BackupOutcome, String> = crate::rt::spawn_blocking(move || {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
 
@@ -1240,7 +1234,7 @@ pub async fn execute_backup(
         // the caller needs to await (see the "restic unlock calls are exempt" note in
         // CLAUDE.md's Concurrency section).
         #[allow(clippy::let_underscore_future)]
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _ = crate::rt::spawn_blocking(move || {
             super::repo::unlock_quietly(&repo_for_unlock, &restic_path_for_unlock);
         });
     }
@@ -1375,9 +1369,8 @@ pub async fn execute_backup(
 /// already waiting or transferring returns that run's id instead (see
 /// `QueueState::enqueue_manual`).
 // `(async)`: a plain sync command runs on the main thread, and this one waits on the AppDb mutex.
-#[tauri::command(async)]
 pub fn run_backup(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     queue: State<'_, BackupQueue>,
@@ -1397,8 +1390,7 @@ pub fn run_backup(
 
 /// Removes a waiting run, or stops the running one. During retention this only abandons a wait
 /// for the repository; a `forget` already running is never killed.
-#[tauri::command(async)]
-pub fn cancel_backup(app: tauri::AppHandle, queue: State<'_, BackupQueue>, operation_id: String) {
+pub fn cancel_backup(app: crate::host::AppHandle, queue: State<'_, BackupQueue>, operation_id: String) {
     let hit = queue.lock().cancel(&operation_id);
     match hit {
         Cancelled::Queued(entry) => {
@@ -1419,15 +1411,13 @@ pub fn cancel_backup(app: tauri::AppHandle, queue: State<'_, BackupQueue>, opera
     queue.publish(&app);
 }
 
-#[tauri::command]
 pub fn get_backup_queue(queue: State<'_, BackupQueue>) -> QueueSnapshot {
     queue.lock().snapshot()
 }
 
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn copy_snapshot(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     copy_handle: State<'_, CopyHandle>,
@@ -1511,7 +1501,7 @@ pub async fn copy_snapshot(
     let _src_rg = repo_locks.read(&src_repo.path);
     let _dst_rg = repo_locks.read(&dest_repo.path);
 
-    let result: Result<(), String> = tauri::async_runtime::spawn_blocking(move || {
+    let result: Result<(), String> = crate::rt::spawn_blocking(move || {
         use std::io::{BufRead, BufReader, Read};
         use std::process::Stdio;
 
@@ -1600,7 +1590,7 @@ pub async fn copy_snapshot(
         // spawn_blocking already called wait(), so the PIDs are gone — unlock is safe now.
         // The dest is never read-only (ensure_writable above), but the source might be —
         // it was opened with --no-lock and so was never locked; skip its unlock.
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _ = crate::rt::spawn_blocking(move || {
             if !src_read_only_for_unlock {
                 super::repo::unlock_quietly(&src_repo_for_unlock, &restic_path_for_unlock);
             }
@@ -1611,8 +1601,7 @@ pub async fn copy_snapshot(
     result
 }
 
-#[tauri::command]
-pub async fn cancel_copy(app: tauri::AppHandle, copy_handle: State<'_, CopyHandle>) -> Result<(), String> {
+pub async fn cancel_copy(app: crate::host::AppHandle, copy_handle: State<'_, CopyHandle>) -> Result<(), String> {
     emit_cancelling(&app, &copy_handle.current_task);
     copy_handle.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
     // Best-effort, matching cancel_backup: by this point `cancelled` is already set and
@@ -1645,9 +1634,8 @@ pub async fn cancel_copy(app: tauri::AppHandle, copy_handle: State<'_, CopyHandl
 /// where two identical requests could both slip through (tighter than
 /// `index_snapshots_batch`'s analogous check, which tolerates that narrow race as
 /// acceptable for human-paced clicks).
-#[tauri::command]
 pub async fn mirror_repo(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     mirror_handle: State<'_, MirrorHandle>,
@@ -1703,7 +1691,7 @@ pub async fn mirror_repo(
     let op_id_for_task = operation_id.clone();
     let app_for_task = app.clone();
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         // Removes this run's entry from `mirrors` on every exit path below (including the
         // early `return` in the cancelled-while-queued branch), mirroring
         // `BatchDeregisterGuard` — see its doc comment.
@@ -1753,7 +1741,7 @@ pub async fn mirror_repo(
         let dest_repo_inner = dest_repo.clone();
         let restic_path_inner = restic_path.clone();
 
-        let result: Result<(), String> = tauri::async_runtime::spawn_blocking(move || {
+        let result: Result<(), String> = crate::rt::spawn_blocking(move || {
             use std::io::{BufRead, BufReader, Read};
             use std::process::Stdio;
 
@@ -1842,7 +1830,7 @@ pub async fn mirror_repo(
             // spawn_blocking already called wait(), so the PIDs are gone — unlock is safe now.
             // The dest is never read-only (ensure_writable above), but the source might be —
             // it was opened with --no-lock and so was never locked; skip its unlock.
-            let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = crate::rt::spawn_blocking(move || {
                 if !src_read_only_for_unlock {
                     super::repo::unlock_quietly(&src_repo_for_unlock, &restic_path_for_unlock);
                 }
@@ -1859,9 +1847,8 @@ pub async fn mirror_repo(
 /// `mirror_repo`'s doc comment) to stop. A no-op, not an error, if that id doesn't match any
 /// tracked run (already finished, or never existed) — mirrors `cancel_index_batch`'s
 /// (browse.rs) same-shaped no-op behavior, now scoped per-run instead of app-wide.
-#[tauri::command]
 pub fn cancel_mirror(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     mirror_handle: State<'_, MirrorHandle>,
     operation_id: String,
 ) -> Result<(), String> {
@@ -1895,9 +1882,8 @@ pub fn cancel_mirror(
     Ok(())
 }
 
-#[tauri::command]
 pub async fn unlock_repo(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     repo_id: String,
@@ -2052,7 +2038,7 @@ pub(crate) const RETENTION_ABANDONED_ERROR: &str =
 
 #[allow(clippy::too_many_arguments)]
 pub fn apply_retention(
-    app: &tauri::AppHandle,
+    app: &crate::host::AppHandle,
     db: &AppDb,
     master_key: &MasterKey,
     repo_locks: &RepoLocks,
@@ -2200,7 +2186,7 @@ pub fn apply_retention(
 /// error, so a backup could succeed while its retention prune failed with the failure
 /// visible nowhere.
 pub(crate) fn log_retention_failure(
-    app: &tauri::AppHandle,
+    app: &crate::host::AppHandle,
     db: &AppDb,
     repo_id: &str,
     plan_id: Option<&str>,
@@ -2237,7 +2223,7 @@ pub(crate) fn log_retention_failure(
 /// several plans across several repos), so this logs with `repo_id: ""` — the LEFT JOIN in
 /// `list_backup_history` just leaves the repo column blank for this row rather than failing;
 /// the schedule's own name is already in the error text.
-pub(crate) fn log_schedule_failure(app: &tauri::AppHandle, db: &AppDb, schedule_name: &str, error: &str) {
+pub(crate) fn log_schedule_failure(app: &crate::host::AppHandle, db: &AppDb, schedule_name: &str, error: &str) {
     let _ = db.log_backup(
         &uuid::Uuid::new_v4().to_string(),
         "",
@@ -2257,9 +2243,8 @@ pub(crate) fn log_schedule_failure(app: &tauri::AppHandle, db: &AppDb, schedule_
     let _ = app.emit("backup:history-updated", ());
 }
 
-#[tauri::command]
 pub async fn forget_by_plan(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     repo_id: String,
     plan_id: Option<String>,
     tags: Vec<String>,
@@ -2269,7 +2254,7 @@ pub async fn forget_by_plan(
     let app_for_blocking = app.clone();
     let repo_id_for_blocking = repo_id.clone();
     let plan_id_for_blocking = plan_id.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = crate::rt::spawn_blocking(move || {
         let db = app_for_blocking.state::<AppDb>();
         let master_key = app_for_blocking.state::<MasterKey>();
         let repo_locks = app_for_blocking.state::<RepoLocks>();

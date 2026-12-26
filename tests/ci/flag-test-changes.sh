@@ -19,4 +19,4 @@ while read -r file; do
   ignored="$(grep -cE '^\+[[:space:]]*#\[ignore' <<<"$diff" || true)"
   if [ "$removed" -gt 0 ]; then flag "$file" "$removed assertion or test line(s) removed or changed. Check why."; fi
   if [ "$ignored" -gt 0 ]; then flag "$file" "$ignored test(s) newly marked #[ignore]. Check why."; fi
-done < <(git diff --no-renames --diff-filter=MD --name-only "$range" -- 'src-tauri/*.rs')
+done < <(git diff --no-renames --diff-filter=MD --name-only "$range" -- 'src-tauri/*.rs' 'crates/*.rs')

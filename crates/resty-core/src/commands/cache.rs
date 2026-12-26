@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager};
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -3367,9 +3366,8 @@ fn parse_snapshot_rows(json: &str) -> Result<Vec<SnapshotRow>, String> {
         .collect()
 }
 
-#[tauri::command]
-pub async fn clear_browse_cache(app: tauri::AppHandle) -> Result<DbSize, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn clear_browse_cache(app: crate::host::AppHandle) -> Result<DbSize, String> {
+    crate::rt::spawn_blocking(move || {
         let db = app.state::<AppDb>();
         db.clear_cache()
     })
@@ -3387,7 +3385,7 @@ pub async fn clear_browse_cache(app: tauri::AppHandle) -> Result<DbSize, String>
 /// `CleanupHandle` is what actually serializes a manual click against an automatic tick
 /// (or either against itself) — whichever gets here first wins, the other bails out
 /// immediately. Returns rows removed.
-pub(crate) async fn run_cleanup(app: tauri::AppHandle, origin: TaskOrigin) -> Result<u64, String> {
+pub(crate) async fn run_cleanup(app: crate::host::AppHandle, origin: TaskOrigin) -> Result<u64, String> {
     use std::sync::atomic::Ordering;
 
     let cleanup_handle = app.state::<CleanupHandle>();
@@ -3408,14 +3406,14 @@ pub(crate) async fn run_cleanup(app: tauri::AppHandle, origin: TaskOrigin) -> Re
     cleanup_handle.cancelled.store(false, Ordering::SeqCst);
 
     let app_for_db = app.clone();
-    let marked = tauri::async_runtime::spawn_blocking(move || {
+    let marked = crate::rt::spawn_blocking(move || {
         app_for_db.state::<AppDb>().mark_orphans()
     })
     .await
     .map_err(|e| e.to_string())??;
 
     let app_for_db = app.clone();
-    let total = tauri::async_runtime::spawn_blocking(move || {
+    let total = crate::rt::spawn_blocking(move || {
         app_for_db.state::<AppDb>().pending_orphan_row_count()
     })
     .await
@@ -3448,7 +3446,7 @@ pub(crate) async fn run_cleanup(app: tauri::AppHandle, origin: TaskOrigin) -> Re
             break Ok(());
         }
         let app_for_db = app.clone();
-        let batch = match tauri::async_runtime::spawn_blocking(move || {
+        let batch = match crate::rt::spawn_blocking(move || {
             app_for_db.state::<AppDb>().drain_orphans(CLEAN_CACHE_BATCH_ROWS)
         })
         .await
@@ -3487,33 +3485,29 @@ pub(crate) async fn run_cleanup(app: tauri::AppHandle, origin: TaskOrigin) -> Re
 /// plus the DB-size readout the Settings UI shows afterward. Returns
 /// `(rows_deleted, DbSize)` — total and reclaimable bytes, which Settings uses for its
 /// compress hint.
-#[tauri::command]
-pub async fn clean_cache(app: tauri::AppHandle) -> Result<(u64, DbSize), String> {
+pub async fn clean_cache(app: crate::host::AppHandle) -> Result<(u64, DbSize), String> {
     let removed = run_cleanup(app.clone(), TaskOrigin::Manual).await?;
-    let size = tauri::async_runtime::spawn_blocking(move || app.state::<AppDb>().get_size())
+    let size = crate::rt::spawn_blocking(move || app.state::<AppDb>().get_size())
         .await
         .map_err(|e| e.to_string())??;
     Ok((removed, size))
 }
 
-#[tauri::command]
 pub async fn stop_cleanup(
-    app: tauri::AppHandle,
-    cleanup_handle: tauri::State<'_, CleanupHandle>,
+    app: crate::host::AppHandle,
+    cleanup_handle: crate::host::State<'_, CleanupHandle>,
 ) -> Result<(), String> {
     emit_cancelling(&app, &cleanup_handle.current_task);
     cleanup_handle.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
 }
 
-#[tauri::command]
-pub fn get_db_size(db: tauri::State<'_, AppDb>) -> Result<DbSize, String> {
+pub fn get_db_size(db: crate::host::State<'_, AppDb>) -> Result<DbSize, String> {
     db.get_size()
 }
 
-#[tauri::command]
-pub async fn compress_database(app: tauri::AppHandle) -> Result<DbSize, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn compress_database(app: crate::host::AppHandle) -> Result<DbSize, String> {
+    crate::rt::spawn_blocking(move || {
         let db = app.state::<AppDb>();
         db.compress_database()
     })
@@ -3521,15 +3515,13 @@ pub async fn compress_database(app: tauri::AppHandle) -> Result<DbSize, String> 
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn list_backup_history(db: tauri::State<'_, AppDb>) -> Result<Vec<BackupHistoryEntry>, String> {
+pub fn list_backup_history(db: crate::host::State<'_, AppDb>) -> Result<Vec<BackupHistoryEntry>, String> {
     db.list_backup_history()
 }
 
-#[tauri::command]
 pub fn delete_backup_history(
-    app: tauri::AppHandle,
-    db: tauri::State<'_, AppDb>,
+    app: crate::host::AppHandle,
+    db: crate::host::State<'_, AppDb>,
     before: Option<i64>,
 ) -> Result<usize, String> {
     let deleted = db.delete_backup_history(before)?;
@@ -3538,13 +3530,11 @@ pub fn delete_backup_history(
     Ok(deleted)
 }
 
-#[tauri::command]
-pub fn get_backup_warnings(db: tauri::State<'_, AppDb>, history_id: String) -> Result<Vec<BackupWarning>, String> {
+pub fn get_backup_warnings(db: crate::host::State<'_, AppDb>, history_id: String) -> Result<Vec<BackupWarning>, String> {
     db.get_backup_warnings(&history_id)
 }
 
-#[tauri::command]
-pub fn list_plan_last_runs(db: tauri::State<'_, AppDb>) -> Result<Vec<PlanLastRun>, String> {
+pub fn list_plan_last_runs(db: crate::host::State<'_, AppDb>) -> Result<Vec<PlanLastRun>, String> {
     db.list_plan_last_runs()
 }
 

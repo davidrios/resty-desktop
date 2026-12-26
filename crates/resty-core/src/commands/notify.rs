@@ -5,7 +5,7 @@
 //! notification at all.
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use super::cache::AppDb;
 
@@ -130,20 +130,17 @@ pub fn warning_message(
 /// Single gated entry point for every backup notification. Needs an `AppHandle` so it can't be
 /// unit-tested, and every branch here is fire-and-forget, matching the pre-existing
 /// `let _ = ... .show()` sites it replaces.
-pub fn notify(app: &tauri::AppHandle, db: &AppDb, cat: NotifyCategory, title: &str, body: &str) {
-    use tauri_plugin_notification::NotificationExt;
+pub fn notify(app: &crate::host::AppHandle, db: &AppDb, cat: NotifyCategory, title: &str, body: &str) {
     if !load(db).allows(cat) {
         return;
     }
-    let _ = app.notification().builder().title(title).body(body).show();
+    app.host().notify(title, body);
 }
 
-#[tauri::command]
 pub fn get_notification_settings(db: State<'_, AppDb>) -> Result<NotificationSettings, String> {
     Ok(load(&db))
 }
 
-#[tauri::command]
 pub fn set_notification_settings(
     db: State<'_, AppDb>,
     value: NotificationSettings,

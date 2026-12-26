@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::cache::{AppDb, BackupPlan, Credential, ExcludeFile, ImportRepo, MasterKey, PlanWebhook, RetentionPolicy, Schedule};
@@ -267,9 +267,8 @@ fn validate_export_passphrase(pw: Option<&str>) -> Result<&str, String> {
     Ok(pw)
 }
 
-#[tauri::command]
 pub fn export_data(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
     out_path: String,
@@ -375,7 +374,7 @@ pub fn export_data(
     let bundle = ExportBundle {
         app: "resty".to_string(),
         version: BUNDLE_VERSION,
-        app_version: app.config().version.clone().unwrap_or_default(),
+        app_version: app.host().version(),
         exported_at: now_ts(),
         encryption: encryption.as_ref().map(|(_, salt)| ExportEncryption {
             kdf: "argon2id".to_string(),
@@ -419,7 +418,6 @@ fn decrypt_secret(key: &[u8; 32], secret: &EncSecret) -> Result<Vec<u8>, String>
         .map_err(|_| "Incorrect export passphrase.".to_string())
 }
 
-#[tauri::command]
 pub fn preview_import(file_path: String, export_password: Option<String>) -> Result<ImportPreview, String> {
     let bundle = parse_bundle(&file_path)?;
     let requires_password = bundle.encryption.is_some();
@@ -460,7 +458,6 @@ pub fn preview_import(file_path: String, export_password: Option<String>) -> Res
     })
 }
 
-#[tauri::command]
 pub fn import_data(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -751,7 +748,6 @@ fn backrest_schedule_count(cfg: &BackrestConfig) -> u32 {
         .count() as u32
 }
 
-#[tauri::command]
 pub fn preview_backrest_import(file_path: String) -> Result<ImportPreview, String> {
     let cfg = parse_backrest(&file_path)?;
     for r in &cfg.repos {
@@ -766,7 +762,6 @@ pub fn preview_backrest_import(file_path: String) -> Result<ImportPreview, Strin
     })
 }
 
-#[tauri::command]
 pub fn import_backrest_config(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,

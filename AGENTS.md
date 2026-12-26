@@ -15,7 +15,7 @@ The most damaging bug this app can have is deleting a backup the user wanted to 
 5. **Stay on the task.** No unrelated refactors, renames or formatting. No new dependency unless
    an issue agreed to it.
 6. **Changes to what restic is asked to do** (backup, forget, retention, prune, purge, copy) need a
-   test against a real restic in `src-tauri/src/restic_live.rs`, not only an argument-list test.
+   test against a real restic in `crates/resty-core/src/restic_live.rs`, not only an argument-list test.
 7. **Run the checks, then report what you ran and what you did not:**
 
    ```bash

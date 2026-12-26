@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::host::AppHandle;
 
 use crate::commands::cache::BackupPlan;
 use crate::commands::snapshot::BackupOutcome;

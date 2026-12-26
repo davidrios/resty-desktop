@@ -6,7 +6,6 @@ pub mod cache;
 pub mod crypto;
 pub mod keychain;
 pub mod notify;
-pub mod portal;
 pub mod purge;
 pub mod repo;
 pub mod repo_locks;

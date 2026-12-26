@@ -1,7 +1,7 @@
 use cron::Schedule as CronSchedule;
 use chrono::Local;
 use std::str::FromStr;
-use tauri::{Emitter, State};
+use crate::host::State;
 
 use super::cache::{AppDb, Schedule};
 
@@ -73,13 +73,11 @@ pub(crate) fn preserve_schedule_history(incoming: Schedule, existing: Option<Sch
 
 // ── commands ──────────────────────────────────────────────────────────────
 
-#[tauri::command]
 pub fn list_schedules(db: State<'_, AppDb>) -> Result<Vec<Schedule>, String> {
     db.list_schedules()
 }
 
-#[tauri::command]
-pub fn save_schedule(app: tauri::AppHandle, db: State<'_, AppDb>, schedule: Schedule) -> Result<(), String> {
+pub fn save_schedule(app: crate::host::AppHandle, db: State<'_, AppDb>, schedule: Schedule) -> Result<(), String> {
     // Validate cron and compute next_run_at
     let next_run_at = next_fire_time(&schedule.cron_expr)
         .map(Some)
@@ -91,15 +89,13 @@ pub fn save_schedule(app: tauri::AppHandle, db: State<'_, AppDb>, schedule: Sche
     Ok(())
 }
 
-#[tauri::command]
-pub fn remove_schedule(app: tauri::AppHandle, db: State<'_, AppDb>, schedule_id: String) -> Result<(), String> {
+pub fn remove_schedule(app: crate::host::AppHandle, db: State<'_, AppDb>, schedule_id: String) -> Result<(), String> {
     db.remove_schedule(&schedule_id)?;
     let _ = app.emit("schedules:changed", ());
     Ok(())
 }
 
-#[tauri::command]
-pub fn toggle_schedule(app: tauri::AppHandle, db: State<'_, AppDb>, schedule_id: String, enabled: bool) -> Result<(), String> {
+pub fn toggle_schedule(app: crate::host::AppHandle, db: State<'_, AppDb>, schedule_id: String, enabled: bool) -> Result<(), String> {
     db.set_schedule_enabled(&schedule_id, enabled)?;
 
     // When enabling, recompute next_run_at to the next future fire time so a
@@ -123,7 +119,6 @@ pub fn toggle_schedule(app: tauri::AppHandle, db: State<'_, AppDb>, schedule_id:
     Ok(())
 }
 
-#[tauri::command]
 pub fn describe_cron_expr(cron_expr: String) -> String {
     describe_cron(&cron_expr)
 }

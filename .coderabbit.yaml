@@ -44,7 +44,7 @@ reviews:
         behavior it protected and whether that still holds. Check other callers
         of changed functions. Report behavior changes the PR description does not
         mention.
-    - path: "src-tauri/src/**/*.rs"
+    - path: "{src-tauri,crates}/**/*.rs"
       instructions: >-
         The most damaging bug in this app is deleting a backup the user wanted to
         keep. Look hard at changes to forget, retention, prune, purge, copy and
@@ -91,7 +91,7 @@ reviews:
           Applies only when the PR changes what restic is asked to do for backup,
           forget, retention, prune, purge or copy (arguments, environment,
           snapshot selection). Fail if it does so without adding or updating a
-          test in src-tauri/src/restic_live.rs. Otherwise pass.
+          test in crates/resty-core/src/restic_live.rs. Otherwise pass.
 
   tools:
     # Linting here is deliberately narrow (see CLAUDE.md "Testing"): these would
@@ -111,8 +111,8 @@ knowledge_base:
     # CLAUDE.md and AGENTS.md are picked up by default; docs/ is not.
     filePatterns:
       - files: "docs/decisions.md"
-        applyTo: "src/**,src-tauri/**"
+        applyTo: "src/**,src-tauri/**,crates/**"
       - files: "docs/restic.md,docs/concurrency.md,docs/data.md,docs/backend.md"
-        applyTo: "src-tauri/**"
+        applyTo: "src-tauri/**,crates/**"
       - files: "docs/frontend.md"
         applyTo: "src/**,tests/layout/**"

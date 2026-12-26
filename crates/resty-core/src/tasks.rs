@@ -18,7 +18,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use crate::host::AppHandle;
 
 pub const TASK_EVENT: &str = "task";
 

@@ -323,7 +323,7 @@ pub fn fire_webhooks(db: &AppDb, plan_id: Option<&str>, ev: WebhookEvent<'_>) {
     // Deliberately fire-and-forget: webhook delivery is best-effort, never something
     // the backup path awaits (same shape as execute_backup's unlock_quietly spawn).
     #[allow(clippy::let_underscore_future)]
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    let _ = crate::rt::spawn_blocking(move || {
         let agent = ureq::AgentBuilder::new()
             .tls_config(super::tls::client_config())
             .timeout_connect(Duration::from_secs(5))
@@ -366,7 +366,6 @@ fn validate_custom_template(provider: WebhookProvider, template: &str) -> Result
 /// agent/POST path the fire sites use. Unlike `test_repo_connection` this is *not*
 /// an `OperationCtx`/task-bus operation — it's sub-second, not a restic op, and has
 /// nothing to show in the Activity panel; the frontend's ok/err result is the UX.
-#[tauri::command]
 pub async fn test_webhook(
     url: String,
     provider: WebhookProvider,
@@ -383,7 +382,7 @@ pub async fn test_webhook(
         &sample_event(WebhookStage::Completed),
         SAMPLE_PLAN_NAME,
     );
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::rt::spawn_blocking(move || {
         let agent = ureq::AgentBuilder::new()
             .tls_config(super::tls::client_config())
             .timeout_connect(Duration::from_secs(5))
@@ -445,7 +444,6 @@ pub struct WebhookPreview {
 /// no spawn_blocking needed. For a custom provider, every stage's body must parse as
 /// JSON (`validate_custom_template`); that check is the save-time validation hook (fire
 /// time stays best-effort — a webhook must never fail a backup).
-#[tauri::command]
 pub fn preview_webhook(
     provider: WebhookProvider,
     template: Option<String>,

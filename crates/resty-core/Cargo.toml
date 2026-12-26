@@ -1,0 +1,45 @@
+[package]
+name = "resty-core"
+version = "0.0.0"
+description = "Everything Resty Desktop does that isn't drawing a window: restic, the database, queues and schedules"
+repository = "https://www.github.com/nraboy/resty-desktop"
+license = "MIT"
+edition = "2021"
+publish = false
+# The Tauri app is the workspace root, so Cargo.lock and target/ stay in src-tauri.
+workspace = "../../src-tauri"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.31", features = ["bundled"] }
+argon2 = { version = "0.5", features = ["zeroize"] }
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+# Not used directly: aes-gcm's `zeroize` feature doesn't reach these two, so they are listed only
+# to turn it on (`aes` is the one that wipes the round keys). Keep both on the versions aes-gcm
+# uses, or the feature lands on a different copy of the crate and does nothing.
+aes = { version = "0.8", features = ["zeroize"] }
+ghash = { version = "0.5", features = ["zeroize"] }
+rand = "0.8"
+zeroize = { version = "1", features = ["derive"] }
+cron = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread", "macros", "sync"] }
+base64 = "0.23"
+uuid = { version = "1", features = ["v4"] }
+# Blocking HTTP client for webhook delivery, run under spawn_blocking (the app's
+# existing pattern for blocking I/O). `tls` is rustls-based — no native-tls/OpenSSL.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# Direct deps so commands/tls.rs can trust the built-in roots *and* the OS store (ureq's
+# `native-certs` feature would replace one with the other), and so the rest-server append-only
+# probe can skip verification and parse the repo URL. All already in the tree via ureq at the
+# same versions. `ring` matches ureq's provider.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+rustls-native-certs = "0.7"
+url = "2"
+# Auto-unlock's OS credential-manager access — see commands/keychain.rs. The default `v1`
+# feature selects a platform store itself: macOS Keychain, Windows Credential Manager, and
+# (pure-Rust zbus, no libdbus) Secret Service on Linux. No longer target-scoped — see
+# docs/decisions.md for why the crate needed no Linux-specific code, only this dependency.
+keyring = "4"

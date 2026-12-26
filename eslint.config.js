@@ -11,7 +11,7 @@ import globals from "globals";
 
 export default tseslint.config(
   {
-    ignores: ["dist/**", "src-tauri/**", "node_modules/**"],
+    ignores: ["dist/**", "src-tauri/**", "crates/**", "node_modules/**"],
   },
   {
     files: ["src/**/*.{ts,tsx}"],

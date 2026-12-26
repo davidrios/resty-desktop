@@ -4,7 +4,7 @@
 
 use std::sync::atomic::Ordering;
 
-use tauri::{AppHandle, Emitter, Manager};
+use crate::host::AppHandle;
 
 use crate::backup_queue::{
     pending_ctx, BackupQueue, Ctx, Entry, RunControl, RunInfo, RunPhase, RunResult,
@@ -37,7 +37,7 @@ fn now_secs() -> i64 {
 pub fn spawn(app: AppHandle) {
     // The minute tick only wakes the runner; the runner itself decides what is due.
     let tick_app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         loop {
             let wait = secs_until_next_minute(now_secs().max(0) as u64);
             tokio::time::sleep(tokio::time::Duration::from_secs(wait)).await;
@@ -47,12 +47,12 @@ pub fn spawn(app: AppHandle) {
         }
     });
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         loop {
             while let Some(entry) = next_run(&app) {
                 let info = entry.info.clone();
                 // Its own task per run: a panic must not take the only runner down with it.
-                let result = tauri::async_runtime::spawn(run_job(app.clone(), entry))
+                let result = crate::rt::spawn(run_job(app.clone(), entry))
                     .await
                     .unwrap_or_else(|_| RunResult::failed(&info, "The backup stopped unexpectedly"));
                 let queue = app.state::<BackupQueue>();
@@ -191,7 +191,7 @@ async fn run_job(app: AppHandle, entry: Entry<Ctx>) -> RunResult {
             // spawn_blocking: the wait for the repository and the `forget` can both take hours.
             let app_bg = app.clone();
             let origin = info.origin;
-            retention_error = tauri::async_runtime::spawn_blocking(move || {
+            retention_error = crate::rt::spawn_blocking(move || {
                 run_retention(&app_bg, &plan, &control, origin)
             })
             .await

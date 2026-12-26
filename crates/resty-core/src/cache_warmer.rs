@@ -6,7 +6,6 @@ use std::sync::{
     Arc,
 };
 
-use tauri::{Emitter, Manager};
 
 use crate::commands::browse::run_index_and_report;
 use crate::commands::cache::{run_cleanup, AppDb, CleanupHandle, IndexHandle, MasterKey};
@@ -31,13 +30,13 @@ fn hash_str(s: &str) -> u64 {
     hasher.finish()
 }
 
-pub fn spawn(app: tauri::AppHandle) {
+pub fn spawn(app: crate::host::AppHandle) {
     let running = Arc::new(AtomicBool::new(false));
     // Tracks the last-seen `restic snapshots --json` hash per repo so
     // refresh_all_snapshots can skip the cache rewrite when nothing changed.
     let mut snapshot_hashes: HashMap<String, u64> = HashMap::new();
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         // Short initial delay to let the app finish initialising before the first sweep.
         tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
         refresh_all_snapshots(&app, &mut snapshot_hashes).await;
@@ -62,7 +61,7 @@ pub fn spawn(app: tauri::AppHandle) {
 /// `restic snapshots --json` output hasn't changed since the last tick, tracked via
 /// `snapshot_hashes` — avoids a full DELETE+re-INSERT every minute for the common
 /// case of an unchanged snapshot list.
-async fn refresh_all_snapshots(app: &tauri::AppHandle, snapshot_hashes: &mut HashMap<String, u64>) {
+async fn refresh_all_snapshots(app: &crate::host::AppHandle, snapshot_hashes: &mut HashMap<String, u64>) {
     let db = app.state::<AppDb>();
     let master_key = app.state::<MasterKey>();
     let repo_locks = app.state::<RepoLocks>();
@@ -101,7 +100,7 @@ async fn refresh_all_snapshots(app: &tauri::AppHandle, snapshot_hashes: &mut Has
         // `snapshots` is a shared-lock read — register as a reader, held across the
         // spawn_blocking below.
         let _rg = repo_locks.read(&repo.path);
-        let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = crate::rt::spawn_blocking(move || {
             run_restic_with_path(&repo, vec!["snapshots", "--json"], &restic_path)
         })
         .await;
@@ -143,7 +142,7 @@ async fn refresh_all_snapshots(app: &tauri::AppHandle, snapshot_hashes: &mut Has
 /// click or a still-draining previous tick: `run_cleanup`'s `CleanupHandle.busy`
 /// `compare_exchange` is checked from *inside* that call, so whichever run got there
 /// first proceeds and the other's call returns `Err` immediately — nothing queues.
-async fn maybe_run_cleanup(app: &tauri::AppHandle) {
+async fn maybe_run_cleanup(app: &crate::host::AppHandle) {
     if app.state::<MasterKey>().is_locked() {
         return; // locked — nothing should touch the DB automatically until unlock
     }
@@ -153,12 +152,12 @@ async fn maybe_run_cleanup(app: &tauri::AppHandle) {
         return;
     }
     let app2 = app.clone();
-    let has_work = tauri::async_runtime::spawn_blocking(move || app2.state::<AppDb>().has_cleanup_work()).await;
+    let has_work = crate::rt::spawn_blocking(move || app2.state::<AppDb>().has_cleanup_work()).await;
     if !matches!(has_work, Ok(Ok(true))) {
         return; // nothing to do, or the probe failed — either way, wait for the next tick
     }
     let app_for_cleanup = app.clone();
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let _ = run_cleanup(app_for_cleanup, TaskOrigin::Background).await;
     });
 }
@@ -169,7 +168,7 @@ async fn maybe_run_cleanup(app: &tauri::AppHandle) {
 /// Does not start while manual indexing (single-snapshot or "Index All") is
 /// active — see `IndexHandle::manual_active`; the sweep resumes on a later
 /// tick once manual indexing finishes.
-fn trigger_sweep(app: &tauri::AppHandle, running: &Arc<AtomicBool>) {
+fn trigger_sweep(app: &crate::host::AppHandle, running: &Arc<AtomicBool>) {
     let db = app.state::<AppDb>();
     let auto_indexing = db
         .get_setting("auto_indexing", "false")
@@ -191,7 +190,7 @@ fn trigger_sweep(app: &tauri::AppHandle, running: &Arc<AtomicBool>) {
     let app = app.clone();
     let running = Arc::clone(running);
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         // Loop until nothing's left to index (or we yield to manual indexing).
         while let SweepResult::Indexed = index_next(&app).await {}
         running.store(false, Ordering::SeqCst);
@@ -205,7 +204,7 @@ enum SweepResult {
 }
 
 /// Find the next uncached snapshot, index it, and return whether work was done.
-async fn index_next(app: &tauri::AppHandle) -> SweepResult {
+async fn index_next(app: &crate::host::AppHandle) -> SweepResult {
     let db = app.state::<AppDb>();
     let master_key = app.state::<MasterKey>();
     let index_handle = app.state::<IndexHandle>();

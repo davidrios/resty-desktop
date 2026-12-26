@@ -1,9 +1,8 @@
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use super::cache::{AppDb, BackupPlan, RetentionPolicy};
 
-#[tauri::command]
 pub fn list_backup_plans(db: State<'_, AppDb>) -> Result<Vec<BackupPlan>, String> {
     db.list_backup_plans()
 }
@@ -24,7 +23,6 @@ pub(crate) fn validate_plan_sources(plan: &BackupPlan) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
 pub fn save_backup_plan(db: State<'_, AppDb>, mut plan: BackupPlan) -> Result<(), String> {
     validate_plan_sources(&plan)?;
     // Reject an out-of-range pack size with a readable error (and fold 0 → None) instead of
@@ -33,7 +31,6 @@ pub fn save_backup_plan(db: State<'_, AppDb>, mut plan: BackupPlan) -> Result<()
     db.save_backup_plan(&plan)
 }
 
-#[tauri::command]
 pub fn remove_backup_plan(db: State<'_, AppDb>, plan_id: String) -> Result<(), String> {
     db.remove_backup_plan(&plan_id)
 }
@@ -89,12 +86,10 @@ pub fn save_default_retention(db: &AppDb, value: DefaultRetention) -> Result<(),
     ])
 }
 
-#[tauri::command]
 pub fn get_default_retention(db: State<'_, AppDb>) -> Result<DefaultRetention, String> {
     Ok(load_default_retention(&db))
 }
 
-#[tauri::command]
 pub fn set_default_retention(db: State<'_, AppDb>, value: DefaultRetention) -> Result<(), String> {
     save_default_retention(&db, value)
 }

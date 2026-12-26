@@ -1,23 +1,56 @@
-mod backup_queue;
-mod cache_warmer;
-mod commands;
 mod gpu_compat;
-#[cfg(test)]
-mod restic_live;
-mod scheduler;
-mod tasks;
+mod ipc;
+mod portal;
 
-use commands::{
-    auth, backup_plan, browse, cache, notify, portal, purge, repo, repo_locks, rest_probe, schedule, snapshot, transfer,
-    webhook,
-};
-use rusqlite::Connection;
+use resty_core::host::{AppDirs, Host};
+use resty_core::{Core, FROM_AUTOSTART_ARG};
 use std::sync::Mutex;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use tauri::tray::TrayIconBuilder;
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_window_state::{StateFlags, WindowExt};
+
+/// The Tauri side of `resty-core`: events go to the web view, the rest to plugins.
+struct TauriHost(tauri::AppHandle);
+
+impl Host for TauriHost {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        let _ = self.0.emit(event, payload);
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        let _ = self.0.notification().builder().title(title).body(body).show();
+    }
+
+    fn version(&self) -> String {
+        self.0.package_info().version.to_string()
+    }
+
+    fn launch_at_login_enabled(&self) -> Result<bool, String> {
+        self.0.autolaunch().is_enabled().map_err(|e| e.to_string())
+    }
+
+    fn enable_launch_at_login(&self) -> Result<(), String> {
+        self.0.autolaunch().enable().map_err(|e| e.to_string())
+    }
+
+    fn disable_launch_at_login(&self) -> Result<(), String> {
+        self.0.autolaunch().disable().map_err(|e| e.to_string())
+    }
+}
+
+/// Tauri's own resolution of the app folders (`identifier` in tauri.conf.json).
+fn app_dirs(app: &tauri::AppHandle) -> AppDirs {
+    let path = app.path();
+    AppDirs {
+        home: path.home_dir().ok(),
+        data: path.app_data_dir().ok(),
+        local_data: path.app_local_data_dir().ok(),
+        cache: path.app_cache_dir().ok(),
+    }
+}
 
 struct MenuState {
     app_submenu: tauri::menu::Submenu<tauri::Wry>,
@@ -50,7 +83,7 @@ static TRAY_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::ne
 /// frontend say why. Returns true if the quit must not happen. An OS shutdown or force-kill
 /// can't be stopped; running the purge again finishes the job.
 fn refuse_quit_during_purge(app: &tauri::AppHandle) -> bool {
-    if !app.state::<cache::PurgeHandle>().is_running() {
+    if !app.state::<Core>().is_purging() {
         return false;
     }
     show_window(app);
@@ -117,16 +150,6 @@ fn fit_to_monitor(window: &tauri::WebviewWindow) {
         let _ = window.set_size(tauri::Size::Physical(fitted));
         let _ = window.center();
     }
-}
-
-/// A login launch starts hidden only when all three are on: the OS-autostart marker, the tray
-/// setting (there is otherwise no icon to bring the window back), and auto-unlock (otherwise
-/// the app would sit locked and invisible doing nothing — the exact failure mode the old
-/// "never launch hidden" decision existed to prevent). See docs/decisions.md. Pulled out as its
-/// own function, rather than left inline in `setup()`, specifically so it's unit-testable —
-/// don't drop any of the three conditions without updating `should_start_hidden_requires_all_three`.
-fn should_start_hidden(from_autostart: bool, tray_on: bool, auto_unlock_on: bool) -> bool {
-    from_autostart && tray_on && auto_unlock_on
 }
 
 /// Frontend-callable wrapper over `show_window`. Idempotent — showing an already-visible
@@ -339,26 +362,18 @@ fn activate_tray(
     Ok(())
 }
 
-/// The database holds file names, repo paths and webhook URLs: keep other local users out.
-/// Best-effort, so an unusual filesystem doesn't stop the app from starting.
-#[cfg(unix)]
-fn restrict_to_owner(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
-        eprintln!("could not restrict {}: {e}", dir.display());
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     gpu_compat::apply();
+    // One runtime for Tauri's commands and the core's background work.
+    tauri::async_runtime::set(resty_core::rt::handle());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // A second *autostart* launch (Windows Run key plus a Startup-folder shortcut, a
             // desktop session that both restores and autostarts) must not yank a deliberately
             // hidden login launch onto the screen. Only a hand launch means "show me the app".
-            if args.iter().any(|a| a == "--from-autostart") {
+            if args.iter().any(|a| a == FROM_AUTOSTART_ARG) {
                 return;
             }
             show_window(app);
@@ -388,7 +403,7 @@ pub fn run() {
                 // start_hidden gate below). Verified honored on all three platforms by the
                 // pinned auto-launch 0.5.0: macOS LaunchAgent ProgramArguments, the Windows
                 // Run value, and the Linux Exec= line.
-                .args(["--from-autostart"])
+                .args([FROM_AUTOSTART_ARG])
                 .build(),
         )
         .setup(|app| {
@@ -443,55 +458,13 @@ pub fn run() {
                 import_item,
                 export_item,
             });
-            let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
-            #[cfg(unix)]
-            restrict_to_owner(&data_dir);
-            let db_path = data_dir.join("app_data.db");
-            let conn = Connection::open(&db_path)?;
-            cache::AppDb::init_schema(&conn)?;
-            let app_db = cache::AppDb::new(conn, db_path);
+            let core = Core::open(TauriHost(app.handle().clone()), app_dirs(app.handle()))?;
 
             // ── startup visibility ──────────────────────────────────────────────────
-            let tray_on = app_db
-                .get_setting("tray_enabled", "false")
-                .unwrap_or_else(|_| "false".to_string())
-                == "true";
-            let auto_unlock_on = app_db
-                .get_setting("auto_unlock", "false")
-                .unwrap_or_else(|_| "false".to_string())
-                == "true";
-            // Only the OS autostart entry carries this arg (see the plugin builder above).
-            let from_autostart = std::env::args().any(|a| a == "--from-autostart");
-
-            let start_hidden = should_start_hidden(from_autostart, tray_on, auto_unlock_on);
-
-            // One-shot re-registration: entries written by an older build carry no
-            // `--from-autostart`, so a hidden start would never trigger for existing users.
-            // enable() truncates and rewrites the plist / Run value / .desktop file with the
-            // current args. Guarded on is_enabled() so this never *creates* an entry, and —
-            // on Windows — never resurrects one the user switched off in Task Manager
-            // (is_enabled() there ANDs the Run value with the StartupApproved flag). The
-            // migrated flag is only written when the rewrite actually lands, so a
-            // Task-Manager-disabled user who re-enables later still gets migrated then.
-            if app_db.get_setting("autostart_args_migrated", "0").unwrap_or_default() != "1"
-                && app.autolaunch().is_enabled().unwrap_or(false)
-                && app.autolaunch().enable().is_ok()
-            {
-                let _ = app_db.set_setting("autostart_args_migrated", "1");
-            }
-
-            app.manage(app_db);
-            app.manage(cache::MasterKey::new());
-            app.manage(cache::CopyHandle::new());
-            app.manage(cache::MirrorHandle::new());
-            app.manage(backup_queue::BackupQueue::new());
-            app.manage(cache::PruneHandle::new());
-            app.manage(cache::PurgeHandle::new());
-            app.manage(cache::CleanupHandle::new());
-            app.manage(cache::RestoreHandle::new());
-            app.manage(cache::IndexHandle::new());
-            app.manage(repo_locks::RepoLocks::new());
+            let tray_on = core.tray_on();
+            let start_hidden = core.starts_hidden();
+            core.migrate_autostart_args();
+            app.manage(core.clone());
 
             app.manage(TrayState(Mutex::new(Tray::default())));
 
@@ -525,12 +498,7 @@ pub fn run() {
                 let win = window.clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        let db = app_handle.state::<cache::AppDb>();
-                        let tray_on = db
-                            .get_setting("tray_enabled", "false")
-                            .unwrap_or_else(|_| "false".to_string())
-                            == "true";
-                        if tray_on {
+                        if app_handle.state::<Core>().tray_on() {
                             api.prevent_close();
                             let _ = win.hide();
                             #[cfg(target_os = "macos")]
@@ -562,7 +530,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-                    let still_locked = handle.state::<cache::MasterKey>().is_locked();
+                    let still_locked = handle.state::<Core>().is_locked();
                     let hidden = handle
                         .get_webview_window("main")
                         .and_then(|w| w.is_visible().ok())
@@ -574,8 +542,7 @@ pub fn run() {
                 });
             }
 
-            scheduler::spawn(app.handle().clone());
-            cache_warmer::spawn(app.handle().clone());
+            core.spawn_background();
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -594,128 +561,128 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             // auth
-            auth::is_app_setup,
-            auth::setup_master_password,
-            auth::unlock_app,
-            auth::lock_app,
-            auth::change_master_password,
-            auth::reset_app,
-            auth::try_auto_unlock,
-            auth::get_auto_unlock,
-            auth::set_auto_unlock,
-            auth::get_auto_unlock_supported,
-            auth::auto_unlock_needs_prompt_warning,
+            ipc::is_app_setup,
+            ipc::setup_master_password,
+            ipc::unlock_app,
+            ipc::lock_app,
+            ipc::change_master_password,
+            ipc::reset_app,
+            ipc::try_auto_unlock,
+            ipc::get_auto_unlock,
+            ipc::set_auto_unlock,
+            ipc::get_auto_unlock_supported,
+            ipc::auto_unlock_needs_prompt_warning,
             // repos
-            repo::list_repos,
-            repo::add_repo,
-            repo::remove_repo,
-            repo::init_repo,
-            repo::rename_repo,
-            repo::update_repo_path,
-            repo::update_repo_read_only,
-            repo::update_repo_insecure_tls,
-            repo::update_repo_append_only,
-            rest_probe::detect_append_only,
-            repo::update_repo_defer_prune,
-            repo::get_repo_password,
-            repo::get_repo_credentials,
-            repo::update_repo_secrets,
-            repo::test_repo_connection,
-            repo::get_repo_stats,
-            repo::refresh_repo_stats,
-            repo::get_restic_path,
-            repo::set_restic_path,
-            repo::get_restic_version,
+            ipc::list_repos,
+            ipc::add_repo,
+            ipc::remove_repo,
+            ipc::init_repo,
+            ipc::rename_repo,
+            ipc::update_repo_path,
+            ipc::update_repo_read_only,
+            ipc::update_repo_insecure_tls,
+            ipc::update_repo_append_only,
+            ipc::detect_append_only,
+            ipc::update_repo_defer_prune,
+            ipc::get_repo_password,
+            ipc::get_repo_credentials,
+            ipc::update_repo_secrets,
+            ipc::test_repo_connection,
+            ipc::get_repo_stats,
+            ipc::refresh_repo_stats,
+            ipc::get_restic_path,
+            ipc::set_restic_path,
+            ipc::get_restic_version,
             portal::file_portal_missing,
-            repo::get_compression,
-            repo::set_compression,
-            repo::get_restore_path,
-            repo::get_app_data_excludes,
-            repo::set_restore_path,
-            repo::get_tray_enabled,
-            repo::set_tray_enabled,
-            repo::get_tray_warning,
-            repo::get_launch_at_login,
-            repo::set_launch_at_login,
-            repo::get_launch_at_login_warning,
-            repo::get_remote_auto_refresh,
-            repo::set_remote_auto_refresh,
-            repo::get_auto_indexing,
-            repo::set_auto_indexing,
+            ipc::get_compression,
+            ipc::set_compression,
+            ipc::get_restore_path,
+            ipc::get_app_data_excludes,
+            ipc::set_restore_path,
+            ipc::get_tray_enabled,
+            ipc::set_tray_enabled,
+            ipc::get_tray_warning,
+            ipc::get_launch_at_login,
+            ipc::set_launch_at_login,
+            ipc::get_launch_at_login_warning,
+            ipc::get_remote_auto_refresh,
+            ipc::set_remote_auto_refresh,
+            ipc::get_auto_indexing,
+            ipc::set_auto_indexing,
             // notifications
-            notify::get_notification_settings,
-            notify::set_notification_settings,
+            ipc::get_notification_settings,
+            ipc::set_notification_settings,
             // webhooks
-            webhook::test_webhook,
-            webhook::preview_webhook,
-            repo::check_repo,
-            repo::prune_all_repos,
-            repo::prune_repo,
-            repo::cancel_prune,
-            purge::get_purge_summary,
-            purge::check_purge,
-            purge::run_purge,
-            purge::cancel_purge,
-            repo::check_full_disk_access,
-            repo::open_full_disk_access_settings,
+            ipc::test_webhook,
+            ipc::preview_webhook,
+            ipc::check_repo,
+            ipc::prune_all_repos,
+            ipc::prune_repo,
+            ipc::cancel_prune,
+            ipc::get_purge_summary,
+            ipc::check_purge,
+            ipc::run_purge,
+            ipc::cancel_purge,
+            ipc::check_full_disk_access,
+            ipc::open_full_disk_access_settings,
             // snapshots
-            snapshot::list_snapshots,
-            snapshot::refresh_snapshots,
-            snapshot::delete_snapshot,
-            snapshot::tag_snapshot,
-            snapshot::get_snapshot_stats,
-            snapshot::run_backup,
-            snapshot::forget_by_plan,
-            snapshot::unlock_repo,
-            snapshot::copy_snapshot,
-            snapshot::cancel_copy,
-            snapshot::mirror_repo,
-            snapshot::cancel_mirror,
-            snapshot::cancel_backup,
-            snapshot::get_backup_queue,
-            snapshot::diff_snapshots,
+            ipc::list_snapshots,
+            ipc::refresh_snapshots,
+            ipc::delete_snapshot,
+            ipc::tag_snapshot,
+            ipc::get_snapshot_stats,
+            ipc::run_backup,
+            ipc::forget_by_plan,
+            ipc::unlock_repo,
+            ipc::copy_snapshot,
+            ipc::cancel_copy,
+            ipc::mirror_repo,
+            ipc::cancel_mirror,
+            ipc::cancel_backup,
+            ipc::get_backup_queue,
+            ipc::diff_snapshots,
             // browse
-            browse::list_files,
-            browse::restore_path,
-            browse::restore_snapshot,
-            browse::cancel_restore,
-            browse::index_snapshot,
-            browse::index_snapshots_batch,
-            browse::cancel_index_batch,
-            browse::get_active_index_batch,
-            browse::search_snapshot_files,
-            browse::search_repo_files,
-            browse::get_snapshot_index_status,
-            browse::clear_snapshot_index,
-            browse::get_index_progress,
+            ipc::list_files,
+            ipc::restore_path,
+            ipc::restore_snapshot,
+            ipc::cancel_restore,
+            ipc::index_snapshot,
+            ipc::index_snapshots_batch,
+            ipc::cancel_index_batch,
+            ipc::get_active_index_batch,
+            ipc::search_snapshot_files,
+            ipc::search_repo_files,
+            ipc::get_snapshot_index_status,
+            ipc::clear_snapshot_index,
+            ipc::get_index_progress,
             // backup plans
-            backup_plan::list_backup_plans,
-            backup_plan::save_backup_plan,
-            backup_plan::remove_backup_plan,
-            backup_plan::get_default_retention,
-            backup_plan::set_default_retention,
+            ipc::list_backup_plans,
+            ipc::save_backup_plan,
+            ipc::remove_backup_plan,
+            ipc::get_default_retention,
+            ipc::set_default_retention,
             // schedules
-            schedule::list_schedules,
-            schedule::save_schedule,
-            schedule::remove_schedule,
-            schedule::toggle_schedule,
-            schedule::describe_cron_expr,
+            ipc::list_schedules,
+            ipc::save_schedule,
+            ipc::remove_schedule,
+            ipc::toggle_schedule,
+            ipc::describe_cron_expr,
             // cache
-            cache::clear_browse_cache,
-            cache::clean_cache,
-            cache::stop_cleanup,
-            cache::compress_database,
-            cache::get_db_size,
-            cache::list_backup_history,
-            cache::delete_backup_history,
-            cache::list_plan_last_runs,
-            cache::get_backup_warnings,
+            ipc::clear_browse_cache,
+            ipc::clean_cache,
+            ipc::stop_cleanup,
+            ipc::compress_database,
+            ipc::get_db_size,
+            ipc::list_backup_history,
+            ipc::delete_backup_history,
+            ipc::list_plan_last_runs,
+            ipc::get_backup_warnings,
             // import / export
-            transfer::export_data,
-            transfer::preview_import,
-            transfer::import_data,
-            transfer::preview_backrest_import,
-            transfer::import_backrest_config,
+            ipc::export_data,
+            ipc::preview_import,
+            ipc::import_data,
+            ipc::preview_backrest_import,
+            ipc::import_backrest_config,
             // menu / tray
             set_menu_auth_state,
             activate_tray,
@@ -729,28 +696,20 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { has_visible_windows: false, .. } => show_window(app_handle),
             // Backups still waiting in the queue are recorded as cancelled, not just dropped.
-            tauri::RunEvent::Exit => scheduler::cancel_all_queued(app_handle),
+            // `try_state`: this can run for a process that quit before setup opened the core.
+            tauri::RunEvent::Exit => {
+                if let Some(core) = app_handle.try_state::<Core>() {
+                    core.shut_down();
+                }
+            }
             _ => {}
         });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{fitted_inner_size, should_start_hidden};
+    use super::fitted_inner_size;
     use tauri::PhysicalSize;
-
-    #[cfg(unix)]
-    #[test]
-    fn data_dir_is_restricted_to_its_owner() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("resty-perm-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        super::restrict_to_owner(&dir);
-        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
-        std::fs::remove_dir(&dir).unwrap();
-        assert_eq!(mode & 0o777, 0o700);
-    }
 
     fn sz(w: u32, h: u32) -> PhysicalSize<u32> {
         PhysicalSize::new(w, h)
@@ -789,20 +748,5 @@ mod tests {
     #[test]
     fn fitted_inner_size_saturates_when_frame_exceeds_area() {
         assert_eq!(fitted_inner_size(sz(300, 300), sz(100, 100), sz(50, 50)), Some(sz(0, 0)));
-    }
-
-    // Pins the "all three required" rule — see should_start_hidden's doc comment. Each of the
-    // seven non-all-true combinations must stay false; only from_autostart && tray_on &&
-    // auto_unlock_on may start hidden.
-    #[test]
-    fn should_start_hidden_requires_all_three() {
-        assert!(should_start_hidden(true, true, true));
-        assert!(!should_start_hidden(false, true, true));
-        assert!(!should_start_hidden(true, false, true));
-        assert!(!should_start_hidden(true, true, false));
-        assert!(!should_start_hidden(false, false, true));
-        assert!(!should_start_hidden(false, true, false));
-        assert!(!should_start_hidden(true, false, false));
-        assert!(!should_start_hidden(false, false, false));
     }
 }

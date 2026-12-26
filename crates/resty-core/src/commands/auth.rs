@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Manager, State};
+use crate::host::{AppHandle, State};
 
 use super::cache::{AppDb, MasterKey, PurgeHandle};
 use super::crypto;
@@ -23,13 +23,11 @@ pub(crate) fn validate_master_password(password: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
 pub fn is_app_setup(db: State<'_, AppDb>) -> Result<bool, String> {
     db.has_master_key()
 }
 
 /// Called once on first launch. Derives key and stores the verification blob.
-#[tauri::command]
 pub async fn setup_master_password(
     db: State<'_, AppDb>,
     master_key: State<'_, MasterKey>,
@@ -54,7 +52,7 @@ pub async fn setup_master_password(
 /// background so the caller (`unlock_app`, `try_auto_unlock`) returns immediately. Shared by
 /// both entry points to the unlocked state — see each call site's own comment.
 pub(crate) fn spawn_stale_lock_cleanup(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let db = app.state::<AppDb>();
         let master_key = app.state::<MasterKey>();
         let key = match master_key.get() {
@@ -75,7 +73,7 @@ pub(crate) fn spawn_stale_lock_cleanup(app: AppHandle) {
             }
             if let Ok(full) = db.get_full_repo(&repo.id, &key) {
                 let rp = restic_path.clone();
-                let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _ = crate::rt::spawn_blocking(move || {
                     unlock_quietly(&full, &rp);
                 })
                 .await;
@@ -85,7 +83,6 @@ pub(crate) fn spawn_stale_lock_cleanup(app: AppHandle) {
 }
 
 /// Called on subsequent launches. Verifies password and loads key into memory.
-#[tauri::command]
 pub async fn unlock_app(
     app: AppHandle,
     db: State<'_, AppDb>,
@@ -102,8 +99,7 @@ pub async fn unlock_app(
     Ok(())
 }
 
-// `(async)`: keeps the history writes for cancelled backups off the main thread.
-#[tauri::command(async)]
+// A frontend must keep this off its main thread: it writes the history of cancelled backups.
 pub fn lock_app(app: AppHandle, master_key: State<'_, MasterKey>) -> Result<(), String> {
     // Locking would take down the dialog that owns the purge, leaving nothing to stop it with.
     if app.state::<PurgeHandle>().is_running() {
@@ -116,7 +112,6 @@ pub fn lock_app(app: AppHandle, master_key: State<'_, MasterKey>) -> Result<(), 
 }
 
 /// Re-derives with a new salt, re-encrypts all passwords, updates DB.
-#[tauri::command]
 pub async fn change_master_password(
     app: AppHandle,
     db: State<'_, AppDb>,
@@ -152,12 +147,12 @@ pub async fn change_master_password(
     // verification step in try_auto_unlock self-heals it.
     if db.get_setting("auto_unlock", "false")? == "true" {
         let key_to_store = new_key;
-        let store_result = tauri::async_runtime::spawn_blocking(move || keychain::store_key(&key_to_store))
+        let store_result = crate::rt::spawn_blocking(move || keychain::store_key(&key_to_store))
             .await
             .map_err(|e| e.to_string());
         match store_result {
             Ok(Ok(())) => {
-                db.set_setting("auto_unlock_last_version", &app.package_info().version.to_string())?;
+                db.set_setting("auto_unlock_last_version", &app.host().version())?;
             }
             Ok(Err(e)) | Err(e) => {
                 // Best-effort only — the password rotation above already committed, and this
@@ -180,7 +175,6 @@ pub async fn change_master_password(
 }
 
 /// Wipe all user data and return the app to first-launch state.
-#[tauri::command]
 pub fn reset_app(
     app: AppHandle,
     db: State<'_, AppDb>,
@@ -220,14 +214,12 @@ pub struct AutoUnlockResult {
 /// *display* state from the keychain itself would prompt every time Settings mounts. This row
 /// never claims a state the keychain doesn't back: see `set_auto_unlock`'s ordering and
 /// `try_auto_unlock`'s self-healing paths below.
-#[tauri::command]
 pub fn get_auto_unlock(db: State<'_, AppDb>) -> Result<bool, String> {
     Ok(db.get_setting("auto_unlock", "false")? == "true")
 }
 
 /// Whether this platform can store a secret at all: macOS/Windows, plus Linux when a Secret
 /// Service session bus is present (best-effort) — see keychain.rs.
-#[tauri::command]
 pub fn get_auto_unlock_supported() -> bool {
     keychain::is_supported()
 }
@@ -239,7 +231,6 @@ pub fn get_auto_unlock_supported() -> bool {
 /// *before* clearing the row, but — unlike the enable path — the row is cleared even if the
 /// delete itself failed: the key must stop being used regardless, though the caller is told the
 /// delete didn't actually succeed rather than being falsely reassured the secret is gone.
-#[tauri::command]
 pub async fn set_auto_unlock(
     app: AppHandle,
     db: State<'_, AppDb>,
@@ -248,14 +239,14 @@ pub async fn set_auto_unlock(
 ) -> Result<(), String> {
     if value {
         let key = master_key.get()?;
-        tauri::async_runtime::spawn_blocking(move || keychain::store_key(&key))
+        crate::rt::spawn_blocking(move || keychain::store_key(&key))
             .await
             .map_err(|e| e.to_string())??;
         db.set_setting("auto_unlock", "true")?;
-        db.set_setting("auto_unlock_last_version", &app.package_info().version.to_string())?;
+        db.set_setting("auto_unlock_last_version", &app.host().version())?;
         Ok(())
     } else {
-        let delete_result = tauri::async_runtime::spawn_blocking(keychain::delete_key)
+        let delete_result = crate::rt::spawn_blocking(keychain::delete_key)
             .await
             .map_err(|e| e.to_string());
         db.set_setting("auto_unlock", "false")?;
@@ -274,7 +265,6 @@ pub async fn set_auto_unlock(
 /// the plan: ad-hoc code signing means the keychain ACL's designated requirement changes on
 /// every rebuild). Always false on Windows, which never prompts, and false whenever auto-unlock
 /// is off, so a user who has never enabled the feature never sees this check do anything.
-#[tauri::command]
 pub fn auto_unlock_needs_prompt_warning(app: AppHandle, db: State<'_, AppDb>) -> Result<bool, String> {
     if !cfg!(target_os = "macos") {
         return Ok(false);
@@ -283,7 +273,7 @@ pub fn auto_unlock_needs_prompt_warning(app: AppHandle, db: State<'_, AppDb>) ->
         return Ok(false);
     }
     let last_version = db.get_setting("auto_unlock_last_version", "")?;
-    Ok(last_version != app.package_info().version.to_string())
+    Ok(last_version != app.host().version())
 }
 
 /// Attempts to unlock using a key previously stored via `set_auto_unlock`. Called once at
@@ -291,7 +281,6 @@ pub fn auto_unlock_needs_prompt_warning(app: AppHandle, db: State<'_, AppDb>) ->
 /// `Ok(AutoUnlockResult { unlocked: false, .. })` rather than `Err` — auto-unlock failing is an
 /// expected, routine outcome (the toggle is off, the entry is missing, the user denied the
 /// platform dialog), not an application error.
-#[tauri::command]
 pub async fn try_auto_unlock(
     app: AppHandle,
     db: State<'_, AppDb>,
@@ -306,7 +295,7 @@ pub async fn try_auto_unlock(
     // Step 2: a macOS read can block on a modal dialog for as long as the user ignores it, so
     // this must run off the async runtime (see CLAUDE.md's Persistence & Caching rule against
     // blocking a core worker thread).
-    let outcome = tauri::async_runtime::spawn_blocking(keychain::load_key)
+    let outcome = crate::rt::spawn_blocking(keychain::load_key)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -335,7 +324,7 @@ pub async fn try_auto_unlock(
         // The stored key no longer matches this database (e.g. the app was reset, or the
         // database was restored from another machine). Self-heal: delete the stale entry and
         // clear the row so the user isn't stuck retrying a key that can never work again.
-        let _ = tauri::async_runtime::spawn_blocking(keychain::delete_key).await;
+        let _ = crate::rt::spawn_blocking(keychain::delete_key).await;
         db.set_setting("auto_unlock", "false")?;
         return Ok(AutoUnlockResult { unlocked: false, reason: "stale".to_string() });
     }
@@ -343,7 +332,7 @@ pub async fn try_auto_unlock(
     // Only record a successful read as "seen this version" — if the user had instead denied
     // the dialog, the marker stays stale so auto_unlock_needs_prompt_warning fires again next
     // launch, when they'll actually be prompted again.
-    db.set_setting("auto_unlock_last_version", &app.package_info().version.to_string())?;
+    db.set_setting("auto_unlock_last_version", &app.host().version())?;
 
     master_key.set(&key)?;
     spawn_stale_lock_cleanup(app);
