@@ -54,6 +54,8 @@ impl Core {
     pub fn open(host: impl Host, dirs: AppDirs) -> Result<Core, String> {
         let data = dirs.data.clone().ok_or("Could not determine the app's data folder")?;
         std::fs::create_dir_all(&data).map_err(|e| format!("Could not create {}: {e}", data.display()))?;
+        #[cfg(unix)]
+        startup::restrict_to_owner(&data);
         let lock = startup::lock_data_dir(&data)?;
         let db_path = data.join("app_data.db");
         let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;

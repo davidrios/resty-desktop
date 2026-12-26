@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use crate::host::State;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::cache::{AppDb, BackupPlan, Credential, ExcludeFile, ImportRepo, MasterKey, PlanWebhook, RetentionPolicy, Schedule};
 use super::crypto;
@@ -201,6 +201,55 @@ fn now_ts() -> i64 {
         .unwrap_or(0)
 }
 
+/// Credential names an imported file may set: what restic's backends document, plus proxies.
+/// Others can steer restic or rclone (`HOME` decides which rclone.conf is read), so they have to
+/// be added by hand. Names pointing at AWS config files are left out on purpose.
+const IMPORTABLE_KEYS: &[&str] = &[
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION",
+    "AWS_REGION",
+    "B2_ACCOUNT_ID", "B2_ACCOUNT_KEY",
+    "RESTIC_REST_USERNAME", "RESTIC_REST_PASSWORD",
+    "AZURE_ACCOUNT_NAME", "AZURE_ACCOUNT_KEY", "AZURE_ACCOUNT_SAS", "AZURE_ENDPOINT_SUFFIX",
+    "AZURE_FORCE_CLI_CREDENTIAL", "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+    "GOOGLE_PROJECT_ID", "GOOGLE_ACCESS_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS",
+    "OS_AUTH_URL", "OS_AUTH_TOKEN", "OS_STORAGE_URL", "OS_REGION_NAME", "OS_USERNAME",
+    "OS_USER_ID", "OS_PASSWORD", "OS_TENANT_ID", "OS_TENANT_NAME", "OS_USER_DOMAIN_ID",
+    "OS_USER_DOMAIN_NAME", "OS_PROJECT_NAME", "OS_PROJECT_DOMAIN_ID", "OS_PROJECT_DOMAIN_NAME",
+    "OS_TRUST_ID", "OS_APPLICATION_CREDENTIAL_ID", "OS_APPLICATION_CREDENTIAL_NAME",
+    "OS_APPLICATION_CREDENTIAL_SECRET",
+    "ST_AUTH", "ST_USER", "ST_KEY",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    // Unlocks an encrypted rclone config and runs nothing.
+    "RCLONE_CONFIG_PASS",
+];
+
+/// Refuses repository settings that can make restic's helpers run a program. Imports only: a
+/// file may come from someone else, while a path the user types is their own choice.
+fn check_imported_repo<'a>(
+    path: &str,
+    credential_keys: impl IntoIterator<Item = &'a str>,
+) -> Result<(), String> {
+    if let Some(remote) = path.strip_prefix("rclone:") {
+        // `remote,key=value:path` and `:backend,key=value:path` set rclone options (such as
+        // `ssh=<program>`); a leading `-` is read as an rclone flag.
+        let name = remote.split([':', '/']).next().unwrap_or("");
+        if remote.starts_with(':') || remote.starts_with('-') || name.contains(',') {
+            return Err("rclone options in a repository path can't be imported. Remove this \
+                        repository from the file, then add it by hand if you trust it."
+                .to_string());
+        }
+    }
+    for key in credential_keys {
+        if !IMPORTABLE_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k)) {
+            return Err(format!(
+                "'{key}' can't be imported. Remove it from the file, then add it by hand if you \
+                 trust it."
+            ));
+        }
+    }
+    Ok(())
+}
+
 // ── export ──────────────────────────────────────────────────────────────────
 
 /// Backend backstop for the export passphrase — the same ≥8-character floor
@@ -344,7 +393,10 @@ pub fn export_data(
 // ── import ──────────────────────────────────────────────────────────────────
 
 /// Derive the export key from the bundle's stored salt + the user's passphrase.
-fn derive_export_key(enc: &ExportEncryption, password: Option<&str>) -> Result<[u8; 32], String> {
+fn derive_export_key(
+    enc: &ExportEncryption,
+    password: Option<&str>,
+) -> Result<Zeroizing<[u8; 32]>, String> {
     let pw = password
         .filter(|p| !p.is_empty())
         .ok_or_else(|| "This export is password-protected. Enter the export passphrase.".to_string())?;
@@ -369,6 +421,12 @@ fn decrypt_secret(key: &[u8; 32], secret: &EncSecret) -> Result<Vec<u8>, String>
 pub fn preview_import(file_path: String, export_password: Option<String>) -> Result<ImportPreview, String> {
     let bundle = parse_bundle(&file_path)?;
     let requires_password = bundle.encryption.is_some();
+
+    // Paths and key names are plaintext, so a refusal can be shown before the user confirms.
+    for r in &bundle.repositories {
+        check_imported_repo(&r.path, r.credentials.iter().map(|c| c.key.as_str()))
+            .map_err(|e| format!("Repository '{}': {e}", r.name))?;
+    }
 
     // Verify the passphrase early if one was supplied (counts/paths are readable
     // regardless, so previewing without a passphrase is allowed).
@@ -451,6 +509,8 @@ pub fn import_data(
         let cred_pairs: Vec<(String, String)> =
             credentials.iter().map(|c| (c.key.clone(), c.value.clone())).collect();
         super::backends::validate_credentials(super::backends::detect_kind(&r.path), &cred_pairs)
+            .map_err(|e| format!("Repository '{}': {e}", r.name))?;
+        check_imported_repo(&r.path, cred_pairs.iter().map(|(k, _)| k.as_str()))
             .map_err(|e| format!("Repository '{}': {e}", r.name))?;
         let (cred_nonce, cred_ciphertext) = super::cache::encode_credentials(&key, &credentials)?;
 
@@ -690,6 +750,10 @@ fn backrest_schedule_count(cfg: &BackrestConfig) -> u32 {
 
 pub fn preview_backrest_import(file_path: String) -> Result<ImportPreview, String> {
     let cfg = parse_backrest(&file_path)?;
+    for r in &cfg.repos {
+        check_imported_repo(&r.uri, [""; 0])
+            .map_err(|e| format!("Repository '{}': {e}", r.id))?;
+    }
     Ok(ImportPreview {
         repos: cfg.repos.len() as u32,
         plans: cfg.plans.len() as u32,
@@ -714,6 +778,9 @@ pub fn import_backrest_config(
     let mut repos: Vec<ImportRepo> = Vec::with_capacity(cfg.repos.len());
     let mut repo_id_map: HashMap<String, String> = HashMap::new();
     for r in &cfg.repos {
+        // Backrest's `env` is dropped on import, so only the URI needs checking.
+        check_imported_repo(&r.uri, [""; 0])
+            .map_err(|e| format!("Repository '{}': {e}", r.id))?;
         let mut password = backrest_repo_password(r).into_bytes();
         let (nonce, ciphertext) = crypto::encrypt(&key, &password)?;
         password.zeroize();
@@ -841,6 +908,45 @@ fn backup_plan_from_export(p: &ExportPlan, id: String, name: String, repo_id: St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_refuse_rclone_settings_that_can_run_a_program() {
+        for path in ["rclone::sftp,ssh=x:p", "rclone:remote,ssh=x:p", "rclone:--sftp-ssh=x", "rclone:-x"] {
+            assert!(check_imported_repo(path, [""; 0]).is_err(), "{path}");
+        }
+        for path in ["rclone:remote:path", "rclone:remote:a,b", "rclone:/mnt/a,b", "sftp:u@h:/r", "/a,b"] {
+            assert!(check_imported_repo(path, [""; 0]).is_ok(), "{path}");
+        }
+        for key in ["RCLONE_CONFIG_X_SSH", "rclone_sftp_ssh", "SSH_ASKPASS"] {
+            assert!(check_imported_repo("/r", [key]).is_err(), "{key}");
+        }
+        assert!(check_imported_repo("/r", ["HTTPS_PROXY", "AZURE_ACCOUNT_KEY", "RCLONE_CONFIG_PASS"]).is_ok());
+        // These decide which config files restic and rclone read.
+        for key in ["HOME", "XDG_CONFIG_HOME", "APPDATA", "USERPROFILE", "AWS_SHARED_CREDENTIALS_FILE"] {
+            assert!(check_imported_repo("rclone:remote:p", [key]).is_err(), "{key}");
+        }
+        assert!(check_imported_repo("/r", ["https_proxy", "AZURE_CLIENT_SECRET"]).is_ok());
+    }
+
+    #[test]
+    fn both_previews_refuse_what_the_import_would() {
+        let file = std::env::temp_dir().join(format!("resty-preview-{}.json", std::process::id()));
+        let path = || file.to_string_lossy().into_owned();
+
+        std::fs::write(&file, r#"{"app":"resty","version":1,"exportedAt":0,"backupPlans":[],"schedules":[],
+            "repositories":[{"id":"r","name":"Hostile","path":"rclone::sftp,ssh=x:p",
+            "password":{"nonce":"","ciphertext":""}}]}"#).unwrap();
+        let bundle = preview_import(path(), None).err();
+
+        std::fs::write(&file, r#"{"repos":[{"id":"Hostile","uri":"rclone::sftp,ssh=x:p"}],"plans":[]}"#).unwrap();
+        let backrest = preview_backrest_import(path()).err();
+        std::fs::remove_file(&file).unwrap();
+
+        for err in [bundle, backrest] {
+            let err = err.expect("preview should refuse");
+            assert!(err.contains("Hostile") && err.contains("rclone options"), "{err}");
+        }
+    }
 
     // ── ExportPlan additive fields ──────────────────────────────────────────
 

@@ -66,6 +66,14 @@ fn is_direct_child(entry_path: &str, parent: Option<&str>) -> bool {
     }
 }
 
+/// Paths inside a snapshot are absolute. Anything else could be read by restic as a flag.
+fn validate_ls_path(path: Option<&str>) -> Result<(), String> {
+    match path {
+        Some(p) if !p.is_empty() && !p.starts_with('/') => Err(format!("Invalid path: '{p}'")),
+        _ => Ok(()),
+    }
+}
+
 pub async fn list_files(
     app: crate::host::AppHandle,
     db: State<'_, AppDb>,
@@ -76,6 +84,7 @@ pub async fn list_files(
     path: Option<String>,
 ) -> Result<Vec<FileEntry>, String> {
     validate_snapshot_id(&snapshot_id)?;
+    validate_ls_path(path.as_deref())?;
     if let Some(cached) = db.get(&repo_id, &snapshot_id, path.as_deref())? {
         // Cache hit — no restic call happens, so there's no operation to report.
         return Ok(cached);
@@ -1160,6 +1169,16 @@ pub async fn get_index_progress(app: crate::host::AppHandle) -> Result<IndexProg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ls_path_must_be_absolute() {
+        for ok in [None, Some(""), Some("/"), Some("/C/Users")] {
+            assert!(validate_ls_path(ok).is_ok(), "{ok:?}");
+        }
+        for bad in ["--password-command=x", "-n", "relative"] {
+            assert!(validate_ls_path(Some(bad)).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn test_is_direct_child_root_level() {

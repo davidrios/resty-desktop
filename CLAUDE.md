@@ -247,6 +247,8 @@ synchronous query on a core async-runtime thread starves every other `AppDb`-tou
 Any new command doing DB work slow enough to notice should be `async fn` + `spawn_blocking`.
 Schema migrations use `add_column_ignoring_duplicates` (only "duplicate column name" is
 tolerated; any other failure aborts startup) — never a bare `let _ = conn.execute_batch("ALTER …")`.
+On Unix, `Core::open` sets the app data folder to `0700` on every launch (`restrict_to_owner`,
+`startup.rs`, best-effort) so other local users can't read the database.
 
 ## Settled decisions — do not re-flag without reading `docs/decisions.md`
 
@@ -481,6 +483,8 @@ proposing a change — several are pinned by a named test or reference a confirm
   instead — see docs/frontend.md
 - Launch-at-login has no `app_settings` row (OS entry is the sole source of truth)
 - Auto-unlock toggle is deliberately not gated on launch-at-login or the tray setting
+- Master-key copies wipe themselves (`Zeroizing`; pass `&key`, never `*key`), but the key is **not** held
+  in a locked memory page: `memsafe` was declined (issue #76) — see docs/decisions.md
 - Auto-unlock is offered on Linux too (D-Bus Secret Service), but explicitly best-effort — it
   degrades to the password prompt whenever the store is absent or locked, never a silent failure.
   Don't reintroduce the kernel keyutils store (genuinely non-persistent, unlike Secret Service)
@@ -520,7 +524,7 @@ proposing a change — several are pinned by a named test or reference a confirm
   spare width is shared at full size (name columns get it). Tables use
   `overflow-hidden`, never `overflow-x-auto` (the Logs `min-w-[800px]` + `overflow-x-auto` were removed).
   See docs/decisions.md and docs/frontend.md
-- `react-router-dom` stays on 6.x — its two audit advisories are unreachable in this app
+- `react-router-dom` stays on 6.x — its audit advisories are unreachable in this app
 - Dark-mode `--tw-gray-500` (`139 148 163`) and light-mode `--tw-gray-500` (`88 103 126`) are
   deliberately not stock Tailwind values — both tuned so gray-500 text passes WCAG AA (≥4.5:1)
   on every surface it sits on, enforced by `src/lib/contrast.test.ts`; bare text never goes
@@ -538,6 +542,10 @@ proposing a change — several are pinned by a named test or reference a confirm
 - Every `--path` filter goes through `build_path_scope_args`: restic matches it exactly against a
   cleaned path, so a raw `/x/` silently matches no snapshots (retention and purge, issue #67). It must
   never drop an entry, since fewer filters match more snapshots — see docs/restic.md
+- An imported file is untrusted: `check_imported_repo` (`transfer.rs`) refuses rclone options in a
+  path, and any credential name not in `IMPORTABLE_KEYS` (an allowlist, since `HOME` alone redirects
+  rclone to another config), on import and preview only; typed paths and keys stay free. A source path starting with `-` is passed as `./-…` (`path_argument`), not behind
+  `--`, because the password and TLS flags are appended after the arguments
 
 ## Import / Export
 
@@ -646,6 +654,9 @@ git push origin v0.0.X
   local Chrome/Chromium (`CHROME_BIN`); skips without one (fails only with `LAYOUT_REQUIRE_BROWSER`). Deliberately
   not run by CI (`test.yml` calls `test:vite`/`test:rust` separately).
 - CI (`.github/workflows/test.yml`) runs on every push that isn't a `v*` tag and on PRs.
+- `.coderabbit.yaml` configures CodeRabbit's first-pass review of GitHub PRs into `main` and `dev`
+  (advisory only, not a gate). It points at this file, `AGENTS.md` and `docs/*.md` instead of
+  restating them, so update its paths and symbol names if those move or are renamed.
 
 ```bash
 npm run typecheck   # tsc --noEmit (tsconfig has strict + noUnusedLocals/Parameters)

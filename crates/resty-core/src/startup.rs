@@ -79,6 +79,16 @@ impl Core {
     }
 }
 
+/// The database holds file names, repo paths and webhook URLs: keep other local users out.
+/// Best-effort, so an unusual filesystem doesn't stop the app from starting.
+#[cfg(unix)]
+pub(crate) fn restrict_to_owner(dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+        eprintln!("could not restrict {}: {e}", dir.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +117,18 @@ mod tests {
         drop(held);
         assert!(lock_data_dir(&dir).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_dir_is_restricted_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("resty-perm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::restrict_to_owner(&dir);
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }
