@@ -45,7 +45,8 @@ Read this before: touching `crates/`, adding a command, or changing what a page 
 - Lists and tables are the platform's: rows are selected natively (so there's no "Select Multiple"
   mode), double-click or Enter opens, headers sort, and nothing is paginated.
 - Dialogs are modal windows; simple confirmations are the platform's alerts.
-- On macOS the sidebar gets a minimum width (`ui/macos.rs`), a dialog shows its title in its content,
+- On macOS the sidebar gets a minimum width and spinners and Settings' switches are the small ones
+  (`ui/macos.rs`), a list row's buttons have space between them, a dialog shows its title in its content,
   as sheets have no title bar, and lines separate the switches in a group, as in System Settings.
 - It follows the desktop's light or dark appearance; there is no theme setting.
 - Activity is a pane opened from the toolbar.

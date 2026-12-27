@@ -148,10 +148,26 @@ pub fn empty_state(title: impl IntoValue<String>, description: impl IntoValue<St
     ))
 }
 
+/// A spinner as small as a line of text, which only AppKit's isn't already.
+pub fn spinner(label: impl IntoValue<String>) -> Spinner {
+    let spinner = Spinner::new(label);
+    #[cfg(target_os = "macos")]
+    let spinner = spinner.native(macos::small_spinner());
+    spinner
+}
+
+/// A setting's switch.
+pub fn setting_switch(name: &str) -> Switch {
+    let switch = Switch::new(name);
+    #[cfg(target_os = "macos")]
+    let switch = switch.native(macos::small_switch());
+    switch
+}
+
 /// A spinner and what it's waiting for.
 pub fn waiting(text: impl IntoValue<String>) -> impl View {
     let text = text.into_value();
-    Row::new().gap(Spacing::Sm).align(Align::Center).children((Spinner::new(text.clone()), caption(text)))
+    Row::new().gap(Spacing::Sm).align(Align::Center).children((spinner(text.clone()), caption(text)))
 }
 
 /// An icon and a line that says how something went.
@@ -182,6 +198,12 @@ pub fn more_button(name: &str) -> MenuButton {
         .icon(icons::more())
         .icon_only(true)
         .button_style(ButtonStyle::Borderless)
+}
+
+/// The buttons that end a list's row. AppKit's have no room of their own around their icons.
+pub fn row_buttons(buttons: impl Children) -> impl View {
+    let row = Row::new().align(Align::Center).children(buttons);
+    if cfg!(target_os = "macos") { row.gap(Spacing::Md) } else { row }
 }
 
 /// Starts a command, showing its error in `error` if it fails.

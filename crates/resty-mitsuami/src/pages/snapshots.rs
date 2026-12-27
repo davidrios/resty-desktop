@@ -15,8 +15,8 @@ use crate::logic::repo::{APPEND_ONLY_TITLE, READ_ONLY_TITLE};
 use crate::state::backend::{Loaded, call, listen, load, run};
 use crate::state::nav::{Nav, Route};
 use crate::ui::{
-    RepoPicker, attempt, banner, caption, detail, dialog, dialog_buttons, empty_state, error_text, icons, labeled, list_page, one_line,
-    outcome, repo_badges, row_key, selected_items, waiting,
+    RepoPicker, attempt, banner, caption, detail, dialog, dialog_buttons, empty_state, error_text, icons, labeled,
+    list_page, one_line, outcome, repo_badges, row_key, selected_items, spinner, waiting,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -204,7 +204,7 @@ pub fn page(repo_id: String) -> impl View {
     let some = move || !page.selected.with(Vec::is_empty);
     let deletable = move || some() && page.cant_modify().is_none();
     let actions = (
-        Show::new(page.refreshing, || Spinner::new("Updating")),
+        Show::new(page.refreshing, || spinner("Updating")),
         SearchInput::new().placeholder("Filter snapshots…").a11y_label("Filter snapshots").value(query).on_search(move |q| query.set(q)).width(200),
         Button::new("Refresh").enabled(move || !page.refreshing.get()).on_click(move || page.refresh()),
         MenuButton::new("Repository").menu((

@@ -16,7 +16,9 @@ use crate::state::activity::Tasks;
 use crate::state::auth::Session;
 use crate::state::backend::{call, load, run};
 use crate::state::nav::SettingsAction;
-use crate::ui::{RetentionInputs, caption, error_text, form_page, labeled, message, pick_folder, row_line};
+use crate::ui::{
+    RetentionInputs, caption, error_text, form_page, labeled, message, pick_folder, row_line, setting_switch, spinner,
+};
 
 pub fn page(action: SettingsAction) -> impl View {
     form_page(
@@ -94,7 +96,7 @@ fn switch_row(
 ) -> impl View {
     Row::new().gap(Spacing::Md).align(Align::Center).children((
         Column::new().grow(1.0).shrink(1.0).basis(0).children((Text::new(name), caption(what))),
-        Switch::new(name).checked(value).enabled(enabled).on_change(flip),
+        setting_switch(name).checked(value).enabled(enabled).on_change(flip),
     ))
 }
 
@@ -329,7 +331,7 @@ fn default_retention() -> impl View {
                      with no retention, which is restic's own default.",
                 ),
             )),
-            Switch::new("Pre-fill new backup plans with a retention policy")
+            setting_switch("Pre-fill new backup plans with a retention policy")
                 .checked(enabled)
                 .enabled(move || stored.with(Option::is_some) && !saving.get())
                 .on_change(flip),
@@ -603,7 +605,7 @@ fn cache() -> impl View {
             button("Clean Orphaned Data", Box::new(clean)),
             button("Clear All Cache", Box::new(clear)),
             button("Compress Database", Box::new(compress)),
-            Show::new(busy, || Spinner::new("Working")),
+            Show::new(busy, || spinner("Working")),
             done.view(),
         )),
         Show::new(move || cleaning().is_some(), move || {

@@ -10,7 +10,7 @@ use crate::logic::format;
 use crate::state::activity::Tasks;
 use crate::state::backend::{listen, load, run};
 use crate::state::nav::{Nav, Route};
-use crate::ui::{caption, empty_state, error_text, icons, list_page, waiting};
+use crate::ui::{caption, empty_state, error_text, icons, list_page, spinner, waiting};
 
 /// As many as the core gives.
 const MOST: usize = 200;
@@ -92,7 +92,7 @@ fn results(
                 .on_search(move |text| query.set(text))
                 .node_ref(field)
                 .grow(1.0),
-            Show::new(move || found.loading(), || Spinner::new("Searching…")),
+            Show::new(move || found.loading(), || spinner("Searching…")),
         )),
         caption(summary),
         Show::new(move || found.with_error(|e| e.is_some()), move || Text::new(move || found.error().unwrap_or_default()).color(Color::Error)),

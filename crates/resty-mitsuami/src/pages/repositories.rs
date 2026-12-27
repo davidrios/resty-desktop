@@ -14,8 +14,8 @@ use crate::state::activity::Tasks;
 use crate::state::backend::{Loaded, call, listen, load, run};
 use crate::state::nav::{Nav, Route};
 use crate::ui::{
-    attempt, caption, confirm, dialog, dialog_buttons, empty_state, error_text, icon_button, icons, list_page, more_button,
-    one_line, outcome, repo_badges, row_key, waiting,
+    attempt, caption, confirm, dialog, dialog_buttons, empty_state, error_text, icon_button, icons, list_page,
+    more_button, one_line, outcome, repo_badges, row_buttons, row_key, waiting,
 };
 
 /// The page's state, which every row's commands act on.
@@ -198,7 +198,7 @@ fn row(page: Page, repo: Repository) -> impl View {
                 caption(repo.path.clone()).max_lines(1).truncation(Truncation::Middle).tooltip(repo.path.clone()),
             )),
             stats(page, repo),
-            Row::new().align(Align::Center).children((refresh, more)),
+            row_buttons((refresh, more)),
         ))
 }
 

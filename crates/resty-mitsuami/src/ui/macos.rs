@@ -1,14 +1,26 @@
-//! What AppKit gets smaller than Mac apps do.
+//! What AppKit sizes otherwise than Mac apps do.
 
 use mitsuami::appkit::objc2::rc::Retained;
 use mitsuami::appkit::objc2::runtime::AnyObject;
-use mitsuami::appkit::objc2_app_kit::{NSSplitView, NSSplitViewController, NSTableView, NSView};
+use mitsuami::appkit::objc2_app_kit::{
+    NSControlSize, NSProgressIndicator, NSSplitView, NSSplitViewController, NSSwitch, NSTableView, NSView,
+};
 use mitsuami::appkit::tweak;
 use mitsuami::core::Tweak;
 use mitsuami::prelude::*;
 
 /// The narrowest the sidebar gets, and as wide as it opens. AppKit's own minimum cuts it close.
 const SIDEBAR_WIDTH: f64 = 210.0;
+
+/// AppKit's regular spinner is 32 points, twice as tall as the text it's beside.
+pub fn small_spinner() -> Tweak<Spinner> {
+    tweak(|spinner: &NSProgressIndicator| spinner.setControlSize(NSControlSize::Small))
+}
+
+/// As System Settings has them.
+pub fn small_switch() -> Tweak<Switch> {
+    tweak(|switch: &NSSwitch| switch.setControlSize(NSControlSize::Small))
+}
 
 /// Runs again once the sidebar is in its window's split view, which is what has a width.
 pub fn sidebar_width<T: 'static>() -> Tweak<Sidebar<T>> {

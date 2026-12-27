@@ -5,14 +5,14 @@ use mitsuami::prelude::*;
 
 use crate::state::auth::{Auth, Session};
 use crate::state::backend::{call, run};
-use crate::ui::{caption, dialog, dialog_buttons, error_text, labeled};
+use crate::ui::{caption, dialog, dialog_buttons, error_text, labeled, spinner};
 
 /// The window's content while it isn't unlocked.
 pub fn screen(auth: Auth) -> impl View {
     let session = use_store::<Session>();
     let content = Column::new().width(360).gap(Spacing::Lg);
     let content = match auth {
-        Auth::Loading | Auth::Unlocked => content.align(Align::Center).child(Spinner::new("Loading…")),
+        Auth::Loading | Auth::Unlocked => content.align(Align::Center).child(spinner("Loading…")),
         Auth::Setup => content.child(password_form(session, true)),
         Auth::Locked => content.children((password_form(session, false), forgot(session))),
         Auth::UpdateNotice => content.children((

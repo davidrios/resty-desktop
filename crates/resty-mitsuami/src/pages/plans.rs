@@ -17,7 +17,10 @@ use crate::logic::repo::APPEND_ONLY_TITLE;
 use crate::state::activity::Tasks;
 use crate::state::backend::{Loaded, attempt_each, call, listen, load};
 use crate::state::nav::{Nav, Route};
-use crate::ui::{badge, caption, confirm, empty_state, error_text, icon_button, icons, list_page, more_button, one_line, row_key, selected_items};
+use crate::ui::{
+    badge, caption, confirm, empty_state, error_text, icon_button, icons, list_page, more_button, one_line,
+    row_buttons, row_key, selected_items,
+};
 
 #[derive(Clone, Copy)]
 struct Page {
@@ -233,7 +236,7 @@ fn row(page: Page, plan: BackupPlan) -> impl View {
             retention,
             last_run(page, plan.id),
         )),
-        Row::new().align(Align::Center).children((run, more)),
+        row_buttons((run, more)),
     ))
 }
 

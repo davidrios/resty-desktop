@@ -14,7 +14,7 @@ use crate::state::auth::{Auth, Refused, Session};
 use crate::state::backend::{Backend, call};
 use crate::state::nav::{Nav, Route, Section, SettingsAction};
 use crate::state::prefs::Prefs;
-use crate::ui::{ActivityPanel, banner, icons, swap};
+use crate::ui::{ActivityPanel, banner, icons, spinner, swap};
 
 pub const NAME: &str = "Resty Desktop";
 /// The oldest restic everything works with: 0.17.
@@ -275,7 +275,7 @@ fn toolbar(nav: Nav, tasks: Tasks) -> impl View {
                 <Button icon=icons::back() icon_only=true button_style=ButtonStyle::Borderless tooltip="Back"
                     @click=move || nav.back()>"Back"</Button>
             </Show>
-            <Show when=move || tasks.count().gt(&0)><Spinner label="Background activity"/></Show>
+            <Show when=move || tasks.count().gt(&0)>{spinner("Background activity")}</Show>
             <ToggleButton icon=icons::activity() icon_only=true button_style=ButtonStyle::Borderless
                 tooltip=running bind=tasks.shown>{move || format!("Activity: {}", running())}</ToggleButton>
             <Button icon=icons::lock() icon_only=true button_style=ButtonStyle::Borderless tooltip="Lock Now"
