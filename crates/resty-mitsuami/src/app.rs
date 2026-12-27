@@ -29,6 +29,9 @@ const TRAY_ICON: &[u8] = include_bytes!("../../../src-tauri/icons/32x32.png");
 
 /// Runs the app until it quits.
 pub fn run() {
+    // Beside the caption buttons, as in File Explorer, not on a row of its own.
+    #[cfg(windows)]
+    mitsuami::winui::set_toolbar_place(mitsuami::winui::ToolbarPlace::InTitleBar(mitsuami::winui::ToolbarAlign::End));
     App::new()
         // Not the Tauri app's id: on Linux it's how the desktop tells the two windows apart.
         .id("com.nraboy.restydesktop.native")
