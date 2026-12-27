@@ -183,7 +183,8 @@ async fn a_repository_needs_its_fields_and_a_full_path(app: TestApp) {
     app.get_by_label("Repository password").fill("x").await;
     app.get_by_label("Folder path").fill("~/backups").await;
     click(&app, "Open").await;
-    app.expect(by_text("Enter a full path, such as /path/to/repo")).to_exist().await;
+    let example = if cfg!(windows) { "C:\\Backups\\repo" } else { "/path/to/repo" };
+    app.expect(by_text(format!("Enter a full path, such as {example}"))).to_exist().await;
 
     // A server has a login in place of a list of variables, and an insecure option.
     app.get_by_label("Repository Location").select_option("Remote URL").await;
@@ -254,7 +255,7 @@ async fn a_backup_is_made_browsed_and_restored(app: TestApp) {
     // Down to the file, and out of the snapshot.
     app.get_by_role(Role::Cell, &short_id).click().await;
     let parts = home.text("documents");
-    for folder in parts.split('/').filter(|p| !p.is_empty()) {
+    for folder in parts.split(['/', '\\']).map(|p| p.trim_end_matches(':')).filter(|p| !p.is_empty()) {
         wait_for(&app, by_role(Role::Cell, folder)).await;
         app.get_by_role(Role::Cell, folder).click().await;
     }

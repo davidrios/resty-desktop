@@ -131,6 +131,132 @@ pub async fn list_files(
     Ok(entries)
 }
 
+/// Moves what was restored from under its snapshot path to the top of `target_dir`, and removes
+/// the folders that leaves empty.
+fn collapse_restored_path(target_dir: &std::path::Path, include_path: &str) -> Result<(), String> {
+    let clean = include_path.trim_start_matches('/');
+    let restored_at = target_dir.join(clean);
+    let basename = std::path::Path::new(clean)
+        .file_name()
+        .ok_or("Cannot determine basename of restore path")?;
+    let dest = target_dir.join(basename);
+
+    if restored_at != dest && restored_at.exists() {
+        std::fs::rename(&restored_at, &dest)
+            .map_err(|e| format!("Failed to move restored item: {e}"))?;
+
+        // Remove the now-empty ancestor directories up to (but not including) target_dir.
+        let mut cursor = restored_at.parent().map(|p| p.to_path_buf());
+        while let Some(p) = cursor {
+            if p == target_dir {
+                break;
+            }
+            if !remove_empty_dir(&p) {
+                break;
+            }
+            cursor = p.parent().map(|pp| pp.to_path_buf());
+        }
+    }
+    Ok(())
+}
+
+/// Removes `dir` if it's empty, and says whether it did.
+fn remove_empty_dir(dir: &std::path::Path) -> bool {
+    if std::fs::remove_dir(dir).is_ok() {
+        return true;
+    }
+    #[cfg(windows)]
+    if std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none()) {
+        return allow_removal(dir) && std::fs::remove_dir(dir).is_ok();
+    }
+    false
+}
+
+/// Windows doesn't remove a read-only folder, and restic restores that attribute along with the
+/// permissions: a copy of `C:\Users` is read-only, in both senses, to the user who restored it.
+/// As its owner they may still give it back the permissions of the folder it's in.
+#[cfg(windows)]
+fn allow_removal(dir: &std::path::Path) -> bool {
+    let reset = std::process::Command::new("icacls")
+        .arg(dir)
+        .args(["/reset", "/q"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .no_console()
+        .status();
+    // A failed reset shows when the attribute can't be cleared, or the folder removed.
+    let _ = reset;
+    let Ok(metadata) = std::fs::metadata(dir) else { return false };
+    let mut permissions = metadata.permissions();
+    // The lint is about Unix, where this would make it world-writable.
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(dir, permissions).is_ok()
+}
+
+/// What restic says when it can't set a folder's own metadata, as on a restored `C:\Users`.
+#[cfg(any(windows, test))]
+const FOLDER_METADATA_ERRORS: [&str; 3] = [
+    "failed to restore timestamp of ",
+    "error restoring creation time for: ",
+    "error restoring file attributes for: ",
+];
+
+/// Whether a restore that restic failed on Windows lost only metadata: extended attributes, or
+/// a folder's times and attributes. Any other line means something wasn't restored.
+/// `stderr` is restic's, with or without `--json`; `restic_target` is where it restored to.
+#[cfg(any(windows, test))]
+fn only_lost_metadata(stderr: &str, restic_target: &std::path::Path) -> bool {
+    // `item` is a snapshot path, such as `\C\Users`.
+    let is_folder = |item: &str| {
+        let parts = item.split(['/', '\\']).filter(|part| !part.is_empty());
+        !item.is_empty() && parts.fold(restic_target.to_path_buf(), |path, part| path.join(part)).is_dir()
+    };
+    let harmless = |item: &str, message: &str| {
+        message.contains("set EA failed")
+            || message.contains("extended attribute")
+            || (FOLDER_METADATA_ERRORS.iter().any(|error| message.starts_with(error)) && is_folder(item))
+    };
+
+    let mut lost = false;
+    // Without `--json`, a message's further lines don't name their item again.
+    let mut item = String::new();
+    for line in stderr.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line.starts_with("Fatal: There were") {
+            continue;
+        }
+        let ignorable = match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(json) if json["message_type"] == "exit_error" => {
+                if json["message"].as_str().is_some_and(|m| m.starts_with("Fatal: There were")) {
+                    continue;
+                }
+                false
+            }
+            Ok(json) => {
+                let message = json["error"]["message"].as_str().unwrap_or_default();
+                let item = json["item"].as_str().unwrap_or_default();
+                !message.is_empty() && message.lines().all(|m| harmless(item, m))
+            }
+            Err(_) => {
+                let message = match line.strip_prefix("ignoring error for ").and_then(|l| l.split_once(": ")) {
+                    Some((named, message)) => {
+                        item = named.to_owned();
+                        message
+                    }
+                    None => line,
+                };
+                harmless(&item, message)
+            }
+        };
+        if !ignorable {
+            return false;
+        }
+        lost = true;
+    }
+    lost
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn restore_path(
     app: crate::host::AppHandle,
@@ -194,50 +320,15 @@ pub async fn restore_path(
     // only the metadata application fails. Suppress these errors so the caller sees
     // success and the strip logic below can still run.
     #[cfg(target_os = "windows")]
-    let restic_result = restic_result.or_else(|e| {
-        let only_ea_errors = e.lines().all(|line| {
-            let l = line.trim();
-            l.is_empty()
-                || l.contains("set EA failed")
-                || l.contains("extended attribute")
-                || l.starts_with("ignoring error")
-                || l.starts_with("Fatal: There were")
-        });
-        if only_ea_errors { Ok(()) } else { Err(e) }
-    });
+    let restic_result = restic_result
+        .or_else(|e| if only_lost_metadata(&e, std::path::Path::new(&restic_target)) { Ok(()) } else { Err(e) });
 
-    // Isolated in a closure (rather than `?`-returning straight out of the command)
+    // Kept apart (rather than `?`-returning straight out of the command)
     // so both this and restic_result's outcome can be combined into one `result`
     // before reporting the task bus's terminal phase below — matches the original
     // priority exactly: a strip error wins over restic_result either way.
-    let strip_result: Result<(), String> = if strip_leading_path {
-        (|| -> Result<(), String> {
-            let clean = include_path.trim_start_matches('/');
-            let restored_at = std::path::Path::new(&target_dir).join(clean);
-            let basename = std::path::Path::new(clean)
-                .file_name()
-                .ok_or("Cannot determine basename of restore path")?;
-            let dest = std::path::Path::new(&target_dir).join(basename);
-
-            if restored_at != dest && restored_at.exists() {
-                std::fs::rename(&restored_at, &dest)
-                    .map_err(|e| format!("Failed to move restored item: {e}"))?;
-
-                // Remove the now-empty ancestor directories up to (but not including) target_dir.
-                let target_path = std::path::PathBuf::from(&target_dir);
-                let mut cursor = restored_at.parent().map(|p| p.to_path_buf());
-                while let Some(p) = cursor {
-                    if p == target_path {
-                        break;
-                    }
-                    if std::fs::remove_dir(&p).is_err() {
-                        break;
-                    }
-                    cursor = p.parent().map(|pp| pp.to_path_buf());
-                }
-            }
-            Ok(())
-        })()
+    let strip_result = if strip_leading_path {
+        collapse_restored_path(std::path::Path::new(&target_dir), &include_path)
     } else {
         Ok(())
     };
@@ -424,18 +515,8 @@ pub async fn restore_snapshot(
         }
 
         #[cfg(target_os = "windows")]
-        {
-            let only_ea_errors = stderr_str.lines().all(|line| {
-                let l = line.trim();
-                l.is_empty()
-                    || l.contains("set EA failed")
-                    || l.contains("extended attribute")
-                    || l.starts_with("ignoring error")
-                    || l.starts_with("Fatal: There were")
-            });
-            if only_ea_errors {
-                return Ok(());
-            }
+        if only_lost_metadata(&stderr_str, std::path::Path::new(&target_dir)) {
+            return Ok(());
         }
         let msg = stderr_str.trim();
         Err(if msg.is_empty() { "restic restore failed".to_string() } else { msg.to_string() })
@@ -1169,6 +1250,86 @@ pub async fn get_index_progress(app: crate::host::AppHandle) -> Result<IndexProg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── restore ─────────────────────────────────────────────────────────────
+
+    /// An empty folder of the test's own.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("resty-restore-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn collapsing_removes_a_read_only_parent() {
+        // Windows' C:\Users is read-only, restic restores that, and it then can't be removed as is.
+        let target = scratch("readonly");
+        let parent = target.join("C").join("Users");
+        std::fs::create_dir_all(parent.join("ann")).unwrap();
+        std::fs::write(parent.join("ann").join("report.txt"), "quarterly").unwrap();
+        let mut permissions = std::fs::metadata(&parent).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&parent, permissions).unwrap();
+        // restic restores its permissions too: the restoring user may only read it, while what's
+        // inside has permissions of its own.
+        #[cfg(windows)]
+        {
+            let icacls = |dir: &std::path::Path, args: &[&str]| {
+                let status = std::process::Command::new("icacls").arg(dir).args(args).arg("/q").status();
+                assert!(status.unwrap().success());
+            };
+            icacls(&parent.join("ann"), &["/inheritance:d"]);
+            icacls(&parent, &["/inheritance:r", "/grant:r", "*S-1-5-32-545:(RX)"]);
+        }
+
+        collapse_restored_path(&target, "/C/Users/ann/report.txt").unwrap();
+
+        let left: Vec<_> = std::fs::read_dir(&target).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["report.txt"]);
+        std::fs::remove_dir_all(&target).unwrap();
+    }
+
+    // What restic 0.20 writes on Windows, with `--json` (full restore) and without (one path).
+    const FOLDER_TIME: &str = "ignoring error for \\C\\Users: failed to restore timestamp of \"C:\\\\out\\\\C\\\\Users\": Access is denied.\nFatal: There were 1 errors\n";
+    const FOLDER_TIME_JSON: &str = r#"{"message_type":"error","error":{"message":"failed to restore timestamp of \"C:\\out\\C\\Users\": Access is denied."},"during":"restore","item":"\\C\\Users"}
+{"message_type":"exit_error","code":1,"message":"Fatal: There were 1 errors"}"#;
+    const FOLDER_AGAIN: &str = "ignoring error for \\C\\Users: error restoring creation time for: C:\\out\\C\\Users : Access is denied.\nerror restoring file attributes for: C:\\out\\C\\Users : Access is denied.\nFatal: There were 1 errors\n";
+    const FOLDER_AGAIN_JSON: &str = r#"{"message_type":"error","error":{"message":"error restoring creation time for: C:\\out\\C\\Users : Access is denied.\nerror restoring file attributes for: C:\\out\\C\\Users : Access is denied."},"during":"restore","item":"\\C\\Users"}
+{"message_type":"exit_error","code":1,"message":"Fatal: There were 1 errors"}"#;
+    const FILE_IN_USE: &str = "ignoring error for \\C\\Users\\report.txt: open \\\\?\\C:\\out\\C\\Users\\report.txt: The process cannot access the file because it is being used by another process.\nFatal: There were 1 errors\n";
+    const FILE_IN_USE_JSON: &str = r#"{"message_type":"error","error":{"message":"open \\\\?\\C:\\out\\C\\Users\\report.txt: The process cannot access the file because it is being used by another process."},"during":"restore","item":"\\C\\Users\\report.txt"}
+{"message_type":"exit_error","code":1,"message":"Fatal: There were 1 errors"}"#;
+
+    /// A restore's target after restic wrote `C/Users/report.txt` into it.
+    fn restored_tree() -> std::path::PathBuf {
+        let target = scratch("errors");
+        std::fs::create_dir_all(target.join("C").join("Users")).unwrap();
+        std::fs::write(target.join("C").join("Users").join("report.txt"), "").unwrap();
+        target
+    }
+
+    #[test]
+    fn a_folders_lost_metadata_is_not_a_failed_restore() {
+        let target = restored_tree();
+        for stderr in [FOLDER_TIME, FOLDER_TIME_JSON, FOLDER_AGAIN, FOLDER_AGAIN_JSON] {
+            assert!(only_lost_metadata(stderr, &target), "{stderr}");
+        }
+        let attributes = "ignoring error for \\C\\Users\\report.txt: set EA failed\nFatal: There were 1 errors\n";
+        assert!(only_lost_metadata(attributes, &target));
+        std::fs::remove_dir_all(&target).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_was_not_restored_fails_the_restore() {
+        let target = restored_tree();
+        let file_time = FOLDER_TIME.replace("\\C\\Users:", "\\C\\Users\\report.txt:");
+        let mixed = format!("{FOLDER_TIME}{FILE_IN_USE}");
+        let mixed_json = format!("{FOLDER_TIME_JSON}\n{FILE_IN_USE_JSON}");
+        for stderr in [FILE_IN_USE, FILE_IN_USE_JSON, &file_time, &mixed, &mixed_json, "Fatal: There were 1 errors", ""] {
+            assert!(!only_lost_metadata(stderr, &target), "{stderr}");
+        }
+        std::fs::remove_dir_all(&target).unwrap();
+    }
 
     #[test]
     fn ls_path_must_be_absolute() {
