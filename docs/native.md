@@ -45,6 +45,8 @@ Read this before: touching `crates/`, adding a command, or changing what a page 
 - Lists and tables are the platform's: rows are selected natively (so there's no "Select Multiple"
   mode), double-click or Enter opens, headers sort, and nothing is paginated.
 - Dialogs are modal windows; simple confirmations are the platform's alerts.
+- On macOS the sidebar gets a minimum width (`ui/macos.rs`), a dialog shows its title in its content,
+  as sheets have no title bar, and lines separate the switches in a group, as in System Settings.
 - It follows the desktop's light or dark appearance; there is no theme setting.
 - Activity is a pane opened from the toolbar.
 - `logic/activity.rs` has one reducer for every kind of operation, where `activity.tsx` has one each.

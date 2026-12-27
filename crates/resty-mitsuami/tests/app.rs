@@ -403,4 +403,41 @@ async fn sections_fill_the_width_of_their_page(app: TestApp) {
     }
 }
 
+/// The content height of the window `query` is in, and where what it finds ends.
+fn window_height_and_end(app: &TestApp, query: Query) -> (f32, f32) {
+    let found = app.get(query);
+    let window = app.ui().window_of(found.id()).expect("in a window");
+    (app.ui().window_size(window).expect("sized").height, found.frame().max_y())
+}
+
+/// On AppKit a dialog kept the height its window was made with (mitsuami 2.6).
+#[mitsuami_test::test]
+async fn a_dialog_is_as_tall_as_its_content(app: TestApp) {
+    let home = Home::new("dialog-height");
+    home.open(&app);
+    set_up(&app).await;
+    click(&app, "New Repository…").await;
+    pause(&app).await;
+    let (local, end) = window_height_and_end(&app, button("Create"));
+    assert!((0.0..40.0).contains(&(local - end)), "{local} tall, its buttons end at {end}");
+    // A URL has more fields.
+    app.get_by_label("Repository Location").select_option("Remote URL").await;
+    app.get_by_label("Repository URL").fill("rest:https://nas/").await;
+    pause(&app).await;
+    let (remote, end) = window_height_and_end(&app, button("Create"));
+    assert!((0.0..40.0).contains(&(remote - end)), "{remote} tall, its buttons end at {end}");
+    assert!(remote > local, "{remote} after {local}");
+}
+
+/// A sheet has no title bar, so a dialog's title is in its content there.
+#[cfg(target_os = "macos")]
+#[mitsuami_test::test]
+async fn a_dialog_shows_its_title_on_macos(app: TestApp) {
+    let home = Home::new("dialog-title");
+    home.open(&app);
+    set_up(&app).await;
+    click(&app, "New Repository…").await;
+    app.expect(by_text("Create New Repository")).to_exist().await;
+}
+
 mitsuami_test::main!();

@@ -5,6 +5,8 @@ mod activity_panel;
 mod dialogs;
 mod fields;
 pub mod icons;
+#[cfg(target_os = "macos")]
+pub mod macos;
 mod warnings;
 
 pub use activity_panel::{ActivityPanel, files_done, verdict};
@@ -47,6 +49,11 @@ pub fn form_page(title: impl IntoValue<String>, subtitle: impl IntoValue<String>
     ScrollView::new().grow(1.0).basis(0).min_height(0).child(
         Column::new().padding(Spacing::Xl).gap(Spacing::Lg).child(heading(title, subtitle, ())).children(children),
     )
+}
+
+/// The line between a group's rows on macOS; elsewhere the space between them does.
+pub fn row_line() -> Option<Separator> {
+    cfg!(target_os = "macos").then(Separator::new)
 }
 
 /// A page around a list or table, which scrolls by itself.

@@ -243,7 +243,7 @@ fn sidebar(nav: Nav) -> impl View {
         },
     );
     let item = |title: &str, section: Section, icon: &'static str| SidebarItem::new(title, section).icon(icon);
-    Sidebar::new(section)
+    let sidebar = Sidebar::new(section)
         .children((
             item("Repositories", Section::Repositories, icons::repository()),
             item("Backup Plans", Section::Plans, icons::plan()),
@@ -253,7 +253,10 @@ fn sidebar(nav: Nav) -> impl View {
             item("About", Section::About, icons::about()),
         ))
         // The section's own page again, from one of the pages under it.
-        .on_activate(move |section| nav.open_section(section))
+        .on_activate(move |section| nav.open_section(section));
+    #[cfg(target_os = "macos")]
+    let sidebar = sidebar.native(crate::ui::macos::sidebar_width());
+    sidebar
 }
 
 fn toolbar(nav: Nav, tasks: Tasks) -> impl View {

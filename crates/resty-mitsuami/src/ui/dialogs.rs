@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use mitsuami::prelude::*;
 
+const MACOS: bool = cfg!(target_os = "macos");
+
 /// A modal window on this one, shown while `subject` holds something: what it's about. While
 /// `busy` says so, it can't be dismissed. Its content is built when it opens.
 pub fn dialog<T: Clone + 'static, V: Children>(
@@ -34,7 +36,12 @@ pub fn dialog<T: Clone + 'static, V: Children>(
         })
         .content(move || {
             let content = subject.get_untracked().map(&content);
-            Column::new().padding(Spacing::Lg).gap(Spacing::Md).children(content.map(Slot::new).unwrap_or_default())
+            // A dialog is a sheet there, which has no title bar to show the title in.
+            let heading = MACOS.then(|| Text::new(title).text_style(TextStyle::Headline));
+            Column::new()
+                .padding(if MACOS { Spacing::Xl } else { Spacing::Lg })
+                .gap(Spacing::Md)
+                .children((heading, content.map(Slot::new).unwrap_or_default()))
         })
 }
 

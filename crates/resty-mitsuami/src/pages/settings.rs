@@ -16,7 +16,7 @@ use crate::state::activity::Tasks;
 use crate::state::auth::Session;
 use crate::state::backend::{call, load, run};
 use crate::state::nav::SettingsAction;
-use crate::ui::{RetentionInputs, caption, error_text, form_page, labeled, message, pick_folder};
+use crate::ui::{RetentionInputs, caption, error_text, form_page, labeled, message, pick_folder, row_line};
 
 pub fn page(action: SettingsAction) -> impl View {
     form_page(
@@ -164,7 +164,9 @@ fn running() -> impl View {
     Group::new().title("Running").gap(Spacing::Lg).children((
         switch_row("Keep app running in tray when window is closed", tray_text, session.tray, true, flip_tray),
         Show::new(move || !session.tray.get(), || caption("Warning: scheduled backups will not run while the app is closed.").color(Color::Warning)),
+        row_line(),
         toggle("Start Resty Desktop at login", login_text, login, session.tray, error, |c, on| c.set_launch_at_login(on)),
+        core.get_auto_unlock_supported().then(row_line).flatten(),
         core.get_auto_unlock_supported().then(|| {
             switch_row(
                 "Unlock automatically at startup",
@@ -177,6 +179,7 @@ fn running() -> impl View {
                 flip_unlock,
             )
         }),
+        row_line(),
         toggle(
             "Automatic background file indexing",
             "Pre-indexes file listings for every snapshot so browsing is instant. When disabled, file listings are still cached \
@@ -186,6 +189,7 @@ fn running() -> impl View {
             error,
             |c, on| c.set_auto_indexing(on),
         ),
+        row_line(),
         toggle(
             "Auto-refresh data for remote repositories",
             "Remote repositories are refreshed and cached automatically, the same as local ones. Off by default, as it may incur \
