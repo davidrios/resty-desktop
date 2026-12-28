@@ -165,11 +165,31 @@ fn remove_empty_dir(dir: &std::path::Path) -> bool {
     if std::fs::remove_dir(dir).is_ok() {
         return true;
     }
-    #[cfg(windows)]
-    if std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none()) {
-        return allow_removal(dir) && std::fs::remove_dir(dir).is_ok();
+    let empty = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+    empty && remove_protected_dir(dir)
+}
+
+/// Removes an empty folder that restored permissions keep from being removed.
+#[cfg(windows)]
+fn remove_protected_dir(dir: &std::path::Path) -> bool {
+    allow_removal(dir) && std::fs::remove_dir(dir).is_ok()
+}
+
+/// Removes an empty folder that restored permissions keep from being removed. On Unix those are
+/// its parent's, which get back what they were: the parent may hold more, and stay.
+#[cfg(unix)]
+fn remove_protected_dir(dir: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(parent) = dir.parent() else { return false };
+    let Ok(metadata) = std::fs::metadata(parent) else { return false };
+    let original = metadata.permissions();
+    let writable = std::fs::Permissions::from_mode(original.mode() | 0o300);
+    if std::fs::set_permissions(parent, writable).is_err() {
+        return false;
     }
-    false
+    let removed = std::fs::remove_dir(dir).is_ok();
+    let _ = std::fs::set_permissions(parent, original);
+    removed
 }
 
 /// Windows doesn't remove a read-only folder, and restic restores that attribute along with the
@@ -1286,6 +1306,28 @@ mod tests {
 
         let left: Vec<_> = std::fs::read_dir(&target).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["report.txt"]);
+        std::fs::remove_dir_all(&target).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collapsing_keeps_a_read_only_parent_that_holds_more() {
+        use std::os::unix::fs::PermissionsExt;
+        let target = scratch("readonly-kept");
+        let parent = target.join("home");
+        std::fs::create_dir_all(parent.join("ann")).unwrap();
+        std::fs::write(parent.join("ann").join("report.txt"), "quarterly").unwrap();
+        std::fs::write(parent.join("other.txt"), "the user's").unwrap();
+        let mode = |mode| std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+
+        collapse_restored_path(&target, "/home/ann/report.txt").unwrap();
+
+        assert!(target.join("report.txt").exists());
+        assert!(!parent.join("ann").exists());
+        assert_eq!(std::fs::read_to_string(parent.join("other.txt")).unwrap(), "the user's");
+        assert_eq!(std::fs::metadata(&parent).unwrap().permissions().mode() & 0o777, 0o555);
+        mode(0o755);
         std::fs::remove_dir_all(&target).unwrap();
     }
 

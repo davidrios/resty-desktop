@@ -2032,11 +2032,12 @@ mod tests {
 
     // ── run_restic_with_timeout / rest hints (fake restic scripts) ──────────
 
-    /// Writes an executable shell script standing in for the restic binary.
+    /// Writes an executable shell script standing in for the restic binary, in a folder of its own:
+    /// tests run at the same time, and two that shared one ran each other's script.
     #[cfg(unix)]
     fn fake_restic(name: &str, body: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("resty-fake-restic-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("resty-fake-restic-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("restic");
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
