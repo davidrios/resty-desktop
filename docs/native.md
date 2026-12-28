@@ -75,7 +75,7 @@ the other tests run, has GTK 4.6.
 | | |
 |---|---|
 | `linux.sh` | `.deb` and `.rpm` (nfpm) and an AppImage (linuxdeploy), for x86_64 and arm64. Built on Ubuntu 24.04, so they need glibc 2.39: Ubuntu 22.04 and Debian 12 are too old. |
-| `macos.sh` | The app bundle in a `.dmg`, Apple silicon, signed ad hoc. |
+| `macos.sh` | The app bundle in a `.dmg`, Apple silicon. Signed and notarized with the `MACOS_*` repository secrets, or ad hoc without them. |
 | `windows.nsi` | One installer with both apps, for the current user. |
 
 - **The Windows installer picks the app.** On Windows 11 24H2 or later it installs the Windows App Runtime,

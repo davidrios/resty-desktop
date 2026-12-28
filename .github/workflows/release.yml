@@ -145,8 +145,50 @@ jobs:
         if: runner.os == 'Linux'
         run: crates/resty-mitsuami/packaging/linux.sh "$BUILT" bundles
 
+      # After the build, so nothing it runs can reach the certificate. It goes in a keychain of its
+      # own, and the App Store Connect API key in a file.
+      - name: Set up signing (macOS)
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+        run: |
+          if [ -z "$CERTIFICATE$CERTIFICATE_PASSWORD$NOTARY_KEY$NOTARY_KEY_ID" ]; then
+            echo "::warning::No signing secrets: the app is signed ad hoc, and macOS blocks it once downloaded"
+            exit 0
+          fi
+          if [ -z "$CERTIFICATE" ] || [ -z "$NOTARY_KEY" ] || [ -z "$NOTARY_KEY_ID" ]; then
+            echo "::error::Signing needs MACOS_CERTIFICATE, MACOS_NOTARY_KEY and MACOS_NOTARY_KEY_ID"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -f pkcs12 \
+            -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*\([0-9A-F]\{40\}\) "Developer ID Application.*/\1/p' | head -1)
+          if [ -z "$identity" ]; then
+            echo "::error::MACOS_CERTIFICATE has no valid Developer ID Application identity"
+            exit 1
+          fi
+          echo "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "MACOS_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+
       - name: Package (macOS)
         if: runner.os == 'macOS'
+        env:
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
         run: crates/resty-mitsuami/packaging/macos.sh "$BUILT" bundles
 
       # These addresses always give the newest, so they're checked by signature, not by hash.
@@ -172,11 +214,13 @@ jobs:
         run: |
           version=$(jq -re .version src-tauri/tauri.conf.json | tr -d '\r')
           mkdir bundles
+          # makensis finds no files by a path with forward slashes.
+          win() { cygpath -w "$1"; }
           "/c/Program Files (x86)/NSIS/makensis.exe" -NOCD -WX "-DVERSION=$version" "-DNUMBERS=${version%%-*}" \
-            "-DNATIVE=$BUILT.exe" "-DTAURI=src-tauri/target/release/resty-desktop.exe" \
-            "-DAPP_RUNTIME=$RUNNER_TEMP\\appruntime.exe" "-DWEBVIEW2=$RUNNER_TEMP\\webview2.exe" \
-            "-DICON=src-tauri/icons/icon.ico" "-DOUTPUT=bundles/Resty.Desktop_${version}_x64-setup.exe" \
-            crates/resty-mitsuami/packaging/windows.nsi
+            "-DNATIVE=$(win "$BUILT.exe")" "-DTAURI=$(win src-tauri/target/release/resty-desktop.exe)" \
+            "-DAPP_RUNTIME=$(win "$RUNNER_TEMP/appruntime.exe")" "-DWEBVIEW2=$(win "$RUNNER_TEMP/webview2.exe")" \
+            "-DICON=$(win src-tauri/icons/icon.ico)" "-DOUTPUT=$(win "bundles/Resty.Desktop_${version}_x64-setup.exe")" \
+            "$(win crates/resty-mitsuami/packaging/windows.nsi)"
 
       - uses: actions/upload-artifact@v4
         with:

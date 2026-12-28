@@ -43,7 +43,7 @@ Pre-built binaries for macOS, Windows, and Linux are available on the [GitHub Re
 
 ## macOS Installation Note
 
-Pre-built macOS binaries are not code-signed or notarized. macOS Gatekeeper will block the app with a "corrupted" warning on first launch. To allow it to run, remove the quarantine attribute after installing:
+Releases from 0.12.0 on are signed and notarized, and open normally. Earlier ones are not: macOS Gatekeeper will block the app with a "corrupted" warning on first launch. To allow it to run, remove the quarantine attribute after installing:
 
 ```bash
 sudo xattr -rd com.apple.quarantine /Applications/Resty\ Desktop.app

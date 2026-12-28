@@ -629,7 +629,7 @@ docs/decisions.md.
 
 `.github/workflows/release.yml` — triggered by `v*` tag; the `test` job (frontend + Rust tests) and `native-test` gate the build. It ships the **native app** (`crates/resty-mitsuami/packaging/`, see docs/native.md "Packaging"), built on ubuntu-24.04, ubuntu-24.04-arm, macos-latest and windows-2022 (which has NSIS); the one Windows installer also has the Tauri app and installs it where WinUI doesn't run. The `release` job then creates a draft GitHub Release, once every platform has built, with the annotated tag's message as its body.
 
-Pre-built macOS binaries are not notarized: `sudo xattr -rd com.apple.quarantine /Applications/Resty\ Desktop.app`.
+macOS binaries are signed and notarized when the repository has the `MACOS_*` secrets (see `release.yml`). Without them, or before 0.12.0: `sudo xattr -rd com.apple.quarantine /Applications/Resty\ Desktop.app`.
 
 To cut a release, use `/tag` then:
 ```bash

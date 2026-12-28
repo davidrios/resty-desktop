@@ -5,7 +5,13 @@
 #   macos.sh <binary> <output folder>
 #
 # The bundle has the name, id and executable the Tauri app's had, so it replaces that one and a login
-# entry made by it still works. It's signed ad hoc, not notarized (see the README).
+# entry made by it still works.
+#
+# With MACOS_SIGN_IDENTITY (a Developer ID Application identity in a keychain), the app and the disk
+# image are signed and notarized with an App Store Connect API key: MACOS_NOTARY_KEY (the .p8's path),
+# MACOS_NOTARY_KEY_ID and, for a team key, MACOS_NOTARY_ISSUER. Each gets its ticket stapled, so
+# macOS opens it without asking, even offline. Without it, the app is signed ad hoc, for trying
+# locally: macOS blocks a downloaded one.
 set -euo pipefail
 
 binary=$1
@@ -73,17 +79,58 @@ PLIST
 /usr/libexec/PlistBuddy -c "Merge $root/src-tauri/Info.plist" "$app/Contents/Info.plist" >/dev/null
 plutil -lint "$app/Contents/Info.plist"
 
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+# Submits a zip or a disk image and waits. Prints Apple's log and stops if it isn't accepted.
+issuer=()
+if [ -n "${MACOS_NOTARY_ISSUER:-}" ]; then
+  issuer=(--issuer "$MACOS_NOTARY_ISSUER")
+fi
+notary() {
+  xcrun notarytool "$@" --key "$MACOS_NOTARY_KEY" --key-id "$MACOS_NOTARY_KEY_ID" \
+    ${issuer[@]+"${issuer[@]}"}
+}
+notarize() {
+  local result
+  result=$(notary submit "$1" --wait --timeout 30m --output-format json) || true
+  echo "$result"
+  if [ "$(jq -r .status <<<"$result")" != Accepted ]; then
+    notary log "$(jq -r .id <<<"$result")" || true
+    echo "macos.sh: $1 wasn't notarized" >&2
+    exit 1
+  fi
+}
+
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+  codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$app"
+  codesign --verify --strict "$app"
+  # The app has a ticket of its own, for the copy in Applications.
+  ditto -c -k --keepParent "$app" "$work/app.zip"
+  notarize "$work/app.zip"
+  xcrun stapler staple "$app"
+  spctl --assess --type execute --verbose "$app"
+else
+  codesign --force --sign - "$app"
+  codesign --verify --strict "$app"
+fi
 ln -s /Applications "$work/dmg/Applications"
 
 # hdiutil fails now and then on CI's runners ("Resource busy").
 file="$output/${name// /.}_${version}_$(uname -m | sed s/arm64/aarch64/).dmg"
+made=false
 for try in 1 2 3 4 5; do
   if hdiutil create -volname "$name" -srcfolder "$work/dmg" -fs HFS+ -format UDZO -ov "$file"; then
-    exit 0
+    made=true
+    break
   fi
   sleep $((try * 5))
 done
-echo "macos.sh: couldn't make the disk image" >&2
-exit 1
+if [ "$made" = false ]; then
+  echo "macos.sh: couldn't make the disk image" >&2
+  exit 1
+fi
+
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+  codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$file"
+  notarize "$file"
+  xcrun stapler staple "$file"
+  spctl --assess --type open --context context:primary-signature --verbose "$file"
+fi
