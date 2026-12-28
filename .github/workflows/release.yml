@@ -5,12 +5,18 @@ on:
     tags:
       - 'v*'
 
+# Only the release job, which runs nothing we build, may write.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -60,6 +66,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -80,8 +88,6 @@ jobs:
   # installer also has the Tauri one, for PCs where WinUI doesn't run.
   build:
     needs: [test, native-test]
-    permissions:
-      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +109,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -164,7 +172,7 @@ jobs:
         run: |
           version=$(jq -re .version src-tauri/tauri.conf.json | tr -d '\r')
           mkdir bundles
-          "/c/Program Files (x86)/NSIS/makensis.exe" -NOCD -WX "-DVERSION=$version" \
+          "/c/Program Files (x86)/NSIS/makensis.exe" -NOCD -WX "-DVERSION=$version" "-DNUMBERS=${version%%-*}" \
             "-DNATIVE=$BUILT.exe" "-DTAURI=src-tauri/target/release/resty-desktop.exe" \
             "-DAPP_RUNTIME=$RUNNER_TEMP\\appruntime.exe" "-DWEBVIEW2=$RUNNER_TEMP\\webview2.exe" \
             "-DICON=src-tauri/icons/icon.ico" "-DOUTPUT=bundles/Resty.Desktop_${version}_x64-setup.exe" \
@@ -200,5 +208,8 @@ jobs:
         run: |
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$GITHUB_REF_NAME" > notes.md
-          gh release create "$GITHUB_REF_NAME" bundles/* --draft --verify-tag \
+          # A version like 0.12.0-alpha1 never becomes the latest release.
+          prerelease=false
+          case "$GITHUB_REF_NAME" in *-*) prerelease=true ;; esac
+          gh release create "$GITHUB_REF_NAME" bundles/* --draft --verify-tag "--prerelease=$prerelease" \
             --title "Resty Desktop $GITHUB_REF_NAME" --notes-file notes.md

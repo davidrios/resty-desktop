@@ -1,7 +1,7 @@
 ; The Windows installer, for the current user only. It has both apps and installs one: the native one
 ; where WinUI runs (Windows 11 24H2 or later), else the Tauri one.
 ;
-;   makensis -NOCD -DVERSION=1.2.3 -DNATIVE=<exe> -DTAURI=<exe> -DICON=<ico> -DOUTPUT=<setup.exe> \
+;   makensis -NOCD -DVERSION=1.2.3-alpha1 -DNUMBERS=1.2.3 -DNATIVE=<exe> -DTAURI=<exe> -DICON=<ico> -DOUTPUT=<setup.exe> \
 ;     -DAPP_RUNTIME=<WindowsAppRuntimeInstall-x64.exe> -DWEBVIEW2=<MicrosoftEdgeWebview2Setup.exe> \
 ;     windows.nsi
 ;
@@ -29,7 +29,8 @@ Name "${NAME}"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\${NAME}"
 InstallDirRegKey HKCU "${PRODUCT_KEY}" ""
-VIProductVersion "${VERSION}.0"
+; Numbers only: no pre-release part.
+VIProductVersion "${NUMBERS}.0"
 VIAddVersionKey ProductName "${NAME}"
 VIAddVersionKey FileDescription "${NAME} Setup"
 VIAddVersionKey CompanyName "${PUBLISHER}"

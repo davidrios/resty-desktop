@@ -17,6 +17,7 @@ conf="$root/src-tauri/tauri.conf.json"
 name=$(jq -re .productName "$conf")
 id=$(jq -re .identifier "$conf")
 version=$(jq -re .version "$conf")
+numbers=${version%%-*} # a bundle's version has no pre-release part
 copyright=$(jq -re .bundle.copyright "$conf")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -52,9 +53,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>$version</string>
+  <string>$numbers</string>
   <key>CFBundleVersion</key>
-  <string>$version</string>
+  <string>$numbers</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.utilities</string>
   <key>LSMinimumSystemVersion</key>

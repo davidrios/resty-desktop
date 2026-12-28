@@ -25,11 +25,13 @@ case "$machine" in
     ARCH=amd64 nfpm_arch=x86_64 appimage_arch=amd64
     nfpm_sha=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
     linuxdeploy_sha=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+    runtime_sha=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
     ;;
   aarch64)
     ARCH=arm64 nfpm_arch=arm64 appimage_arch=aarch64
     nfpm_sha=c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde
     linuxdeploy_sha=620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff
+    runtime_sha=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
     ;;
   *)
     echo "linux.sh: no packages for $machine" >&2
@@ -51,6 +53,9 @@ fetch linuxdeploy \
 fetch linuxdeploy-plugin-gtk.sh \
   https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/7a3fbc31a9e5075073ff8790f26effbac5f84453/linuxdeploy-plugin-gtk.sh \
   b0f4cbc684a0103a9651f0955b635eaea0096b3a66c0f5a2c2aa337960375171
+# What the AppImage starts with. Without it, linuxdeploy downloads the newest one, unchecked.
+fetch runtime \
+  "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$machine" "$runtime_sha"
 chmod +x "$work/linuxdeploy" "$work/linuxdeploy-plugin-gtk.sh"
 
 # What all three install.
@@ -86,7 +91,7 @@ sed -i -e '/^COLOR_SCHEME=/,/^APPIMAGE_GTK_THEME=/d' -e '/^export GDK_BACKEND=/d
 rm -rf "${STAGE:?}"/usr/lib/gtk-4.0/*/media
 version=$(jq -re .version "$root/src-tauri/tauri.conf.json")
 file="$output/Resty.Desktop_${version}_$appimage_arch.AppImage"
-LDAI_OUTPUT=$file OUTPUT=$file "$work/linuxdeploy" --appdir "$STAGE" \
+LDAI_RUNTIME_FILE="$work/runtime" LDAI_OUTPUT=$file OUTPUT=$file "$work/linuxdeploy" --appdir "$STAGE" \
   --desktop-file "$STAGE/usr/share/applications/$id.desktop" \
   --icon-file "$STAGE/usr/share/icons/hicolor/256x256/apps/$id.png" \
   --output appimage
