@@ -65,4 +65,25 @@ cargo run --no-default-features --features kde                           # Kirig
 `tests/app.rs` drives the real UI over the real core and a real restic. It must never turn on the
 tray, launching at login or automatic unlocking: those reach the user's own login entry and keychain.
 
-CI doesn't build the native app: its runner (Ubuntu 22.04) has GTK 4.6. The core's tests do run there.
+CI lints and tests it headless on Ubuntu 24.04 (`tests/ci/run-native-tests.sh`); 22.04, where
+the other tests run, has GTK 4.6.
+
+## Packaging
+
+`release.yml` ships the native app, built by `crates/resty-mitsuami/packaging/`:
+
+| | |
+|---|---|
+| `linux.sh` | `.deb` and `.rpm` (nfpm) and an AppImage (linuxdeploy), for x86_64 and arm64. Built on Ubuntu 24.04, so they need glibc 2.39: Ubuntu 22.04 and Debian 12 are too old. |
+| `macos.sh` | The app bundle in a `.dmg`, Apple silicon, signed ad hoc. |
+| `windows.nsi` | One installer with both apps, for the current user. |
+
+- **The Windows installer picks the app.** On Windows 11 24H2 or later it installs the Windows App Runtime,
+  then runs the native app with `--check-winui`. If that answers yes it installs the native app, otherwise
+  the Tauri one (and WebView2 where that's missing). The app makes the same check as it starts, and its
+  error says to run the installer again, which then installs the Tauri app. Keep the two the same check.
+- **Win32 isn't used** instead of the Tauri app: mitsuami 2.7's `win32` backend has no tray, no
+  notifications, no single instance, and no `ToggleButton`, `SearchInput` or `RadioGroup`.
+- **Packages keep the Tauri packages' identity**: package name, executable (`resty-desktop`), bundle id,
+  Windows folder and registry keys. So an update replaces the old app, and its login entry still works.
+  The exception is the old `.msi`, which installed for the whole PC: it has to be uninstalled by hand.

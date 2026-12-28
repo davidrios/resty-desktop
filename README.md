@@ -37,6 +37,10 @@ A cross-platform desktop client for [Restic](https://restic.net/), the fast and 
 
 Pre-built binaries for macOS, Windows, and Linux are available on the [GitHub Releases page](https://github.com/nraboy/resty-desktop/releases).
 
+- **Windows:** the installer picks the right version for your PC: native Windows controls on Windows 11 24H2 or later, a WebView2 version on older Windows. If you installed an earlier release from its `.msi`, uninstall that first.
+- **Linux:** needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or later).
+- **macOS:** Apple silicon, macOS 11 or later.
+
 ## macOS Installation Note
 
 Pre-built macOS binaries are not code-signed or notarized. macOS Gatekeeper will block the app with a "corrupted" warning on first launch. To allow it to run, remove the quarantine attribute after installing:

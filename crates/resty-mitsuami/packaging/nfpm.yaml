@@ -1,0 +1,53 @@
+# The .deb and .rpm, built by linux.sh. The package and the executable have the names the Tauri
+# packages had, so an update replaces those, and a login entry made by them still works.
+name: resty-desktop
+arch: ${ARCH}
+version: ${VERSION}
+section: utils
+maintainer: Nic Raboy <https://www.nraboy.com>
+vendor: Nic Raboy
+homepage: https://www.github.com/nraboy/resty-desktop
+license: MIT
+description: |-
+  A desktop GUI client for the Restic backup tool
+  Resty Desktop provides a graphical interface for managing Restic
+  repositories, snapshots, and scheduled backups.
+
+contents:
+  # Files, not a tree: a tree owns its folders too, and an .rpm then conflicts over the shared ones.
+  - src: ${STAGE}/usr/bin/resty-desktop
+    dst: /usr/bin/resty-desktop
+    expand: true
+  - src: ${STAGE}/usr/share/applications/com.nraboy.restydesktop.native.desktop
+    dst: /usr/share/applications/com.nraboy.restydesktop.native.desktop
+    expand: true
+  - src: ${STAGE}/usr/share/icons/hicolor/32x32/apps/com.nraboy.restydesktop.native.png
+    dst: /usr/share/icons/hicolor/32x32/apps/com.nraboy.restydesktop.native.png
+    expand: true
+  - src: ${STAGE}/usr/share/icons/hicolor/128x128/apps/com.nraboy.restydesktop.native.png
+    dst: /usr/share/icons/hicolor/128x128/apps/com.nraboy.restydesktop.native.png
+    expand: true
+  - src: ${STAGE}/usr/share/icons/hicolor/256x256/apps/com.nraboy.restydesktop.native.png
+    dst: /usr/share/icons/hicolor/256x256/apps/com.nraboy.restydesktop.native.png
+    expand: true
+  - src: ${STAGE}/usr/share/doc/resty-desktop/copyright
+    dst: /usr/share/doc/resty-desktop/copyright
+    expand: true
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GLIBC})
+      - libgtk-4-1 (>= 4.10)
+      - libadwaita-1-0 (>= 1.4)
+      - librsvg2-common
+      - xdg-desktop-portal
+  rpm:
+    # Library names rather than package names, which differ between Fedora and openSUSE.
+    depends:
+      - libc.so.6(GLIBC_${GLIBC})(64bit)
+      - libgtk-4.so.1()(64bit)
+      - libadwaita-1.so.0()(64bit)
+      # GTK loads it by name, and aborts without it.
+      - libGLESv2.so.2()(64bit)
+      - xdg-desktop-portal

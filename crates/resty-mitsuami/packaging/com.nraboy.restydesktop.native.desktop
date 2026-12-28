@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Resty Desktop
+Comment=A desktop GUI client for the Restic backup tool
+Exec=resty-desktop
+Icon=com.nraboy.restydesktop.native
+Terminal=false
+Categories=Utility;Archiving;

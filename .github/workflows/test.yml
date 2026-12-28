@@ -76,3 +76,25 @@ jobs:
 
       - name: Run restic tests
         run: bash tests/ci/run-restic-tests.sh
+
+  native-test:
+    name: Test the native app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/resty-mitsuami
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install GTK 4 and libadwaita
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+
+      - name: Lint and test
+        run: bash tests/ci/run-native-tests.sh

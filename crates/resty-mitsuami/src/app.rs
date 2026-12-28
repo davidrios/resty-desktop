@@ -27,8 +27,35 @@ const TRAY_ICON: &[u8] = include_bytes!("../../../src-tauri/icons/tray-icon.png"
 #[cfg(not(target_os = "macos"))]
 const TRAY_ICON: &[u8] = include_bytes!("../../../src-tauri/icons/32x32.png");
 
+/// Asks the Windows app only whether it can run here: it answers with its exit code, 0 for yes.
+/// The installer (`packaging/windows.nsi`) does, to choose between this app and the Tauri one.
+#[cfg(windows)]
+const CHECK_WINUI_ARG: &str = "--check-winui";
+
+/// Ends the app where WinUI can't run, saying what to do. The installer asks the same question, so
+/// running it again puts the Tauri app here instead.
+#[cfg(windows)]
+fn require_winui() {
+    let available = mitsuami::winui::runtime_available();
+    if std::env::args().any(|arg| arg == CHECK_WINUI_ARG) {
+        std::process::exit(if available { 0 } else { 1 });
+    }
+    if !available {
+        mitsuami::fatal_error(
+            "Resty Desktop can't start",
+            "The Windows App Runtime, which this version needs, is missing or doesn't work on this PC.\n\n\
+             Run the Resty Desktop installer again. It repairs this, or installs the version that doesn't \
+             need it. Your repositories, plans and history are kept.\n\n\
+             https://github.com/nraboy/resty-desktop/releases",
+        );
+        std::process::exit(1);
+    }
+}
+
 /// Runs the app until it quits.
 pub fn run() {
+    #[cfg(windows)]
+    require_winui();
     // Beside the caption buttons, as in File Explorer, not on a row of its own.
     #[cfg(windows)]
     mitsuami::winui::set_toolbar_place(mitsuami::winui::ToolbarPlace::InTitleBar(mitsuami::winui::ToolbarAlign::End));

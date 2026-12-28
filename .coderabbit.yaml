@@ -65,8 +65,6 @@ reviews:
     - path: ".github/workflows/**"
       instructions: >-
         Check token permissions and untrusted input from forked pull requests.
-        Workflows also run on a self-hosted Gitea runner, so keep the
-        github.server_url guard and avoid parallel matrix jobs.
 
   pre_merge_checks:
     custom_checks:

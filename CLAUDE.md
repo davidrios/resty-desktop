@@ -406,7 +406,9 @@ proposing a change — several are pinned by a named test or reference a confirm
 - `IndexHandle::gate` must stay one app-wide mutex — never split per-batch or per-repo
 - `gpu_compat::apply()`'s NVIDIA+Wayland workaround is gated, not applied unconditionally
 - Linux file dialogs use `tauri-plugin-dialog`'s `xdg-portal` feature, not the default `gtk3` one — `rfd` silently reverts to GTK if `gtk3` is enabled anywhere in the dependency graph, so don't add it back
-- `bundle.targets` in `tauri.conf.json` is an explicit list (`deb`/`appimage`/`rpm`/`dmg`/`nsis`/`msi`).
+- Releases ship the native app and don't use `tauri.conf.json`'s `bundle` (see Releases); what follows
+  applies to a local `npm run tauri build`.
+  `bundle.targets` is an explicit list (`deb`/`appimage`/`rpm`/`dmg`/`nsis`/`msi`).
   AppImage was dropped in v0.0.8 for Mesa 25+ black windows and re-added (issue #28) once
   tauri#15665/#15781 were verified fixed in tauri-bundler 2.10.0 / `@tauri-apps/cli` ≥ 2.12.0 —
   that CLI version is a floor (`"@tauri-apps/cli": "^2.12.0"` in package.json), don't pin lower. `"deb"` must stay listed (the AppImage bundler
@@ -625,7 +627,7 @@ docs/decisions.md.
 
 ## Releases
 
-`.github/workflows/release.yml` — triggered by `v*` tag; a `test` job (frontend + Rust tests) gates the build; builds on ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest via `tauri-apps/tauri-action@v0`; creates a draft GitHub Release. Annotated tag message becomes release body. The `build` job carries `permissions: contents: write` and the `github.server_url` check that skips it on non-GitHub CI; the `test` job always runs.
+`.github/workflows/release.yml` — triggered by `v*` tag; the `test` job (frontend + Rust tests) and `native-test` gate the build. It ships the **native app** (`crates/resty-mitsuami/packaging/`, see docs/native.md "Packaging"), built on ubuntu-24.04, ubuntu-24.04-arm, macos-latest and windows-2022 (which has NSIS); the one Windows installer also has the Tauri app and installs it where WinUI doesn't run. The `release` job then creates a draft GitHub Release, once every platform has built, with the annotated tag's message as its body.
 
 Pre-built macOS binaries are not notarized: `sudo xattr -rd com.apple.quarantine /Applications/Resty\ Desktop.app`.
 
@@ -643,9 +645,8 @@ git push origin v0.0.X
   `release.yml`) on the minimum restic and the latest: `crates/resty-core/src/restic_live.rs` (retention, delete, backup, parsing, locks),
   `live_purge_round_trip` and `tests/purge/verify.sh`. They are `#[ignore]`d otherwise; locally,
   `npm run test:restic`, part of `test:all` (`RESTIC=` picks the binary for all but
-  `live_purge`). Bump the latest version and its checksum in that script when restic releases. The versions run in
-  turn inside one job, not as a matrix: parallel jobs each compiled the app and swamped the
-  self-hosted Gitea runner.
+  `live_purge`). Bump the latest version and its checksum in that script and in `run-native-tests.sh` when restic releases. The versions run in
+  turn inside one job, not as a matrix, so the app is compiled once.
   `tests/purge/verify.ps1` (Windows) is still run by hand; see docs/restic.md "Purging excluded files".
 - On pull requests, `tests/ci/flag-test-changes.sh` warns (never fails) about changed or removed tests.
 - Layout tests live in `tests/layout/` (`run.mjs` + `mock.js` + `pages.html`/`modals.html`): the real production

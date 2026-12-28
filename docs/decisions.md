@@ -1134,6 +1134,9 @@ The core decision logic (`should_apply`, `is_opted_out`, `is_wayland`) is a pure
 
 ## AppImage — re-enabled (issue #28)
 
+**Releases now ship the native app's AppImage** (docs/native.md "Packaging"), which has no WebKitGTK. This
+entry is about the Tauri one, which only a local `npm run tauri build` makes.
+
 `src-tauri/tauri.conf.json`'s `bundle.targets` is `["deb", "appimage", "rpm", "dmg", "nsis", "msi"]`.
 AppImage was dropped in v0.0.8 (commit `bb3ad59`) for black windows on modern distros, and re-added
 once the upstream bundler bugs were verified fixed (2026-10-11). **`"deb"` must stay in the list**:

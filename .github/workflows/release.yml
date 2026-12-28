@@ -54,68 +54,151 @@ jobs:
       - name: Run restic tests
         run: bash tests/ci/run-restic-tests.sh
 
+  native-test:
+    name: Test the native app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/resty-mitsuami
+          save-if: false
+
+      - name: Install GTK 4 and libadwaita
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+
+      - name: Lint and test
+        run: bash tests/ci/run-native-tests.sh
+
+  # The released app is the native one (crates/resty-mitsuami, see docs/native.md). The Windows
+  # installer also has the Tauri one, for PCs where WinUI doesn't run.
   build:
-    needs: test
-    if: github.server_url == 'https://github.com'
+    needs: [test, native-test]
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
-          - os: ubuntu-22.04-arm
+          # The oldest Ubuntu with GTK 4.10. Its glibc is the oldest the packages run on.
+          - os: ubuntu-24.04
+          - os: ubuntu-24.04-arm
           - os: macos-latest
-          - os: windows-latest
+          # Has NSIS, which windows-latest doesn't.
+          - os: windows-2022
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILT: crates/resty-mitsuami/target/release/resty-desktop-native
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
 
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      # librsvg2-common draws GTK's icons in the AppImage.
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev librsvg2-common patchelf file jq
+
+      # Windows doesn't come with the Visual C++ runtime, so it's linked in.
+      - name: Build
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS="-C target-feature=+crt-static"; fi
+          cargo build --release --locked --manifest-path crates/resty-mitsuami/Cargo.toml
+
       - uses: actions/setup-node@v4
+        if: runner.os == 'Windows'
         with:
           node-version: 24
           cache: 'npm'
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Linux dependencies
-        if: startsWith(matrix.os, 'ubuntu-')
-        run: |
-          success=false
-          for i in 1 2; do
-            sudo dpkg --configure -a || true
-            if timeout 240 bash -c "sudo apt update && sudo apt install -y libwebkit2gtk-4.1-dev libssl-dev \
-              libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils"; then
-              success=true
-              break
-            fi
-            echo "apt attempt $i failed or timed out, retrying..."
-            sleep 10
-          done
-          if [ "$success" != true ]; then
-            echo "apt install failed after all attempts" >&2
-            exit 1
-          fi
-
-      - name: Get tag annotation
-        id: tag
-        shell: bash
-        run: |
-          MSG=$(git tag -l --format='%(contents)' ${{ github.ref_name }})
-          echo "message<<EOF" >> $GITHUB_OUTPUT
-          echo "$MSG" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build the Tauri app (Windows)
+        if: runner.os == 'Windows'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATIC_VCRUNTIME: 'true'
+        run: |
+          npm ci
+          npm run tauri build -- --no-bundle
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: crates/resty-mitsuami/packaging/linux.sh "$BUILT" bundles
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: crates/resty-mitsuami/packaging/macos.sh "$BUILT" bundles
+
+      # These addresses always give the newest, so they're checked by signature, not by hash.
+      - name: Download the runtimes (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @{
+            'appruntime.exe' = 'https://aka.ms/windowsappsdk/2.5/latest/windowsappruntimeinstall-x64.exe'
+            'webview2.exe'   = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
+          }
+          foreach ($name in $files.Keys) {
+            $file = "$env:RUNNER_TEMP\$name"
+            Invoke-WebRequest $files[$name] -OutFile $file
+            $signature = Get-AuthenticodeSignature $file
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+              throw "$name's signature is $($signature.Status): $($signature.SignerCertificate.Subject)"
+            }
+          }
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          version=$(jq -re .version src-tauri/tauri.conf.json | tr -d '\r')
+          mkdir bundles
+          "/c/Program Files (x86)/NSIS/makensis.exe" -NOCD -WX "-DVERSION=$version" \
+            "-DNATIVE=$BUILT.exe" "-DTAURI=src-tauri/target/release/resty-desktop.exe" \
+            "-DAPP_RUNTIME=$RUNNER_TEMP\\appruntime.exe" "-DWEBVIEW2=$RUNNER_TEMP\\webview2.exe" \
+            "-DICON=src-tauri/icons/icon.ico" "-DOUTPUT=bundles/Resty.Desktop_${version}_x64-setup.exe" \
+            crates/resty-mitsuami/packaging/windows.nsi
+
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Resty Desktop ${{ github.ref_name }}'
-          releaseBody: ${{ steps.tag.outputs.message }}
-          releaseDraft: true
+          name: bundles-${{ matrix.os }}
+          path: bundles/*
+          if-no-files-found: error
+          compression-level: 0
+
+  # Once every platform has built, so a draft never has only some of them.
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: bundles
+          merge-multiple: true
+
+      # The checkout has the tag's commit but not its message, so the tag is fetched again. Subject
+      # and body leave out the signature of a signed tag.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents:subject)%0a%0a%(contents:body)' "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" bundles/* --draft --verify-tag \
+            --title "Resty Desktop $GITHUB_REF_NAME" --notes-file notes.md
